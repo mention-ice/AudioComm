@@ -31,6 +31,70 @@ quieter and cancels its peaks on subcarriers from 20.6 to 22 kHz that carry no d
 is 44 dB under the signal instead of 21; up to 131 kbit/s after the code, for phones close together. v7.22: when the
 code finds no codeword in a wide OFDM frame, the receiver learns the room again keeping its echo up to half a symbol
 (43 or 85 ms) instead of the guard, and decodes once more: 4 to 6 dB more SNR in rooms whose echo outlasts the guard.
+v7.23: the single carrier looks for the first strong arrival as far before the strongest one as the room it fits can
+hold (40 ms with medium or long training), not 15 ms: in a small amphitheatre, where one seat's strongest echo came
+26 ms after the direct sound, every frame failed there; they now decode. v7.24: the single carrier's correlations
+(first arrival, jumps, the blocks' delays that give the clock) and OFDM's reading of its part keep only the frame's
+band: in that amphitheatre the ventilation's rumble below 1 kHz, 22 to 31 dB stronger than the noise in the band, set
+the clock 140 ppm off once the Mac played 10 dB quieter. A 16QAM frame at LDPC 1/3 now decodes at every seat with the
+Mac 20 dB quieter (5 dB before), the chat's Robust 10 dB quieter (5 dB before).
+v7.26: --train burst uses one long opening block and short pilots for the whole-frame receiver (training field 3).
+v7.27: band advice. After a wide or fast single-carrier frame (it sounds 2.3 to 20.5 kHz, where all three bands lie),
+the receiver predicts from the frame's spectrum the SNR after the equalizer that each band would get at the same
+loudness, and the band and mode that would carry the most (sc_band_advice). In Sheng's office on 27 November nothing
+above about 15 kHz arrived: the fast band read 4.7 to 7.4 dB, and the advice was the usual band for all 12 wide or fast frames
+(256QAM 3/4 decoded there in replays of those rooms); on 24 October the whole band arrived and it kept the fast band.
+v7.28: the FSK receiver recognises where the signal is missing (tone_presence). The local level it divides the tone
+energies by falls with the signal, so when the signal stopped for a moment (a hand over the microphone, an
+interruption) the noise or the speech left there was amplified and read as confident tones. A hidden two-state
+chain along the symbols (signal / no signal) now gives each symbol the probability that a tone is there, from the
+tones' shares of the symbol's power, and the soft values are multiplied by it. In a replay with speech and 0.65 s of
+a hopping 4-FSK text muted, LDPC 1/3 recovered 28 messages of 64 before and 64 now; with 0.8 s, 3 of 32 and 32.
+v7.28 also adds the code convrs for the tone modes: Reed-Solomon over bytes (one parity byte for every two message
+bytes, at least 16), then the convolutional code; the receiver runs the Viterbi decoder, then corrects the bytes it
+left wrong, and can tell whether it succeeded. About the airtime of LDPC 1/3. Its header is the convolutional code's
+with the CRC xor 0x33, which receivers older than v7.28 ignore.
+Frames and sender did not change.
+v7.29: room soundings for the receivers far away. In class on 7 December half the room missed a sounding sent with
+preamble 127 and hopping. At Sheng's far seat the direct sound arrived about 11 dB under the echoes, and the detection
+score (0.34) barely passed its threshold, 0.3 sqrt(127/n): the score depends on the room, the threshold on the
+preamble's length. A sounding now goes out with --pre 511 and --tones hop unless they are given (7.4 s instead of
+4.8 s); in model rooms hopping 511 found every sounding down to DRR -15 dB, while 127 missed from -12 dB.
+The measures leave out the sound below 1 kHz, where voices and handling noise are strongest and a laptop's speaker plays
+little of the MLS: every response is high-pass filtered (SOUND_HP), and the frequency response starts at 1 kHz. The
+periods are aligned on the cross-correlation of their whole responses, no longer on their strongest arrival, which far
+away hopped between the direct sound and echoes as strong as it and looked like samples lost. They are realigned only
+if their responses agree (SOUND_AGREE), and they may show a clock offset of up to 2500 ppm of a period (SOUND_DRIFT),
+since an echo as strong as the direct sound can move the postamble. DRR, C50 and the delay spread are None (not
+measurable) when the reverberation starts less than 6 dB over the noise (SOUND_REV).
+On Sheng's far-seat recording: DRR -10.3 dB, C50 +7.1 dB, delay spread 30 ms, decay range 23 dB, clock 20 ppm, no
+samples lost (v7.28: DRR -3.7 dB, C50 +222 dB, 6 ms, 6 dB, and samples said lost). In 180 model rooms (RT60 0.4 to
+1.2 s, DRR +8 to -15 dB, 44.1 and 48 kHz; quiet, talk 5 or 15 dB over the sounding, 480 samples lost or repeated,
+people moving) every measure was right in the 120 rooms without talk, where v7.28 got one wrong in 4 to 22 rooms of
+30. With talk 15 dB over the sounding, DRR, C50 and the delay spread are not measurable (v7.28: DRR 16 to 300 dB off).
+v7.30: several microphones of one recorder. rx reads every channel of a WAV; with two or more (decode_mics) it measures
+each one's delay against the first by GCC-PHAT from 2.3 to 20.5 kHz (mic_delays), moves it by that delay (a windowed
+sinc for the fraction of a sample), scales it to the first's level and adds them. The direct sound adds in amplitude,
+the reverberation and the noise, nearly independent above c / 2d, in power: 3 dB more DRR and SNR for each doubling.
+The sum is read at the highest peak of the correlation, then at the next ones (up to MIC_TRIES) while a frame is not
+vouched for by its code; with three microphones or more, the delays tried together are ranked by the correlations of
+every pair. Then each microphone is read alone, and each frame is kept from the first input whose code vouches for it,
+else from the one that corrected the fewest channel bits. --mic k reads one microphone, as v7.29 read the first, and
+--mic sum the sums only; rx --listen --channels N records N channels; sim --mics N --spacing d makes such a recording in
+a model room, whose microphones' reverberations have the diffuse field's coherence sin(kd) / kd. Mono recordings
+decode as before. In model rooms (RT60 0.6 s, two microphones 10 cm apart; frames decoded with one microphone, then
+kept): Robust (hopping 4-FSK 800 bit/s LDPC 1/4) at DRR -12 dB 0 of 16, then 11 (three microphones: 14); fixed tones
+4/8 kHz at DRR 0 dB 9 of 16, then 15; OFDM QPSK at DRR 0 dB 6 of 12, then 12; single carrier 256QAM at DRR -3 dB and
+SNR 12 dB 0 of 12, then 10. No frame was kept wrong. On Sheng's two iPhone stereo recordings of 15 October the
+channels are processed, not two raw microphones (0.999 coherent above 10 kHz): the sum decoded the same frames as
+each channel alone, 6 of 8 near the speaker and 3 of 8 far.
+Frames, sender and pages did not change.
+
+v7.25: the single carrier's receiver keeps one room for the whole part (2048 taps) and lets only its first 256 taps
+follow time, one correction per training block; one estimator learns both, from the training before the first pass and
+from the decoder's soft symbols after every pass, and one detector works over the whole part instead of segment by
+segment (est 'whole', the default; --est ls is v7.24's receiver; the frames are unchanged). 188 recorded frames: 110
+decode instead of 106, none lost, 92 instead of 76 at the first pass.
 
 © 2026 Sheng Yang. All rights reserved.
 
@@ -70,7 +134,7 @@ decoded by the other. The receiver needs no settings: they travel in the header.
            v5: tone set 3 with rate field 2 = single carrier (see SC_FIELD), its mapping (QPSK, 16QAM, 64QAM or
            256QAM) in the CRC mask as for OFDM, turbo codes only; receivers older than v5 ignore it; the training
            length in the top bits of a and b (unused: at most 1023 characters, images at most 512 x 512): 0 0 medium
-           (1280), 0 1 short (640), 1 0 long (2560)
+           (1280), 0 1 short (640), 1 0 long (2560), 1 1 burst (v7.26, 2560 opening symbols and 512 recurring)
            v7: type 3 = a message coded with an LDPC code (5G NR, LDPC_CODES): a text if b = 0 (a = number of
            characters), else an image (a rows, b columns); the code field (+ 4 with the CRC inverted, as for codes 4
            to 6) gives the rate: 0 1/4, 1 1/3, 2 1/2, 3 2/3, 4 3/4; receivers older than v7 ignore it
@@ -180,7 +244,8 @@ Usage
   python audiocomm_v7.py tx --image greatwave_160x108.png --mod sc --map 256qam --code turbo -o sc256.wav   # single carrier (v5)
   python audiocomm_v7.py tx --text "Hello" --mod ofdm --map qpsk --code turbo --control long -o v5ctrl.wav   # v5's control part
   python audiocomm_v7.py rx sc256.wav --det lmmse            # the same with the linear MMSE detector instead of SMAP
-  python audiocomm_v7.py rx sc256.wav --est mmse             # the room estimated by MMSE instead of least squares
+  python audiocomm_v7.py rx sc256.wav --est ls               # v7.24's receiver: a room per training block (v7.25: one for the part)
+  python audiocomm_v7.py rx sc256.wav --est mmse             # the same, the first block's room by MMSE instead of least squares
   python audiocomm_v7.py rx --listen 20                      # record 20 s from the mic, then decode
   python audiocomm_v7.py tx --sound -o sound.wav             # room sounding: MLS of 0.68 s, 4 periods averaged
   python audiocomm_v7.py tx --sound --order 16 --periods 8 --pre 511 -o sound.wav   # large or reverberant room
@@ -188,9 +253,13 @@ Usage
   python audiocomm_v7.py sim hello.wav --ir room_ir.wav --snr 30 -o heard.wav   # play a frame through a measured room
   python audiocomm_v7.py sim hello.wav --rt60 0.6 --drr 0 --snr 30 --ppm 50 -o heard.wav   # or through a model room
   python audiocomm_v7.py sim hop.wav --rt60 0.6 --drr -6 -o far.wav && python audiocomm_v7.py rx far.wav   # beyond the critical distance
+  python audiocomm_v7.py sim hop.wav --rt60 0.6 --drr -12 --snr 0 --mics 2 -o two.wav && python audiocomm_v7.py rx two.wav   # v7.30: two microphones
+  python audiocomm_v7.py rx two.wav --mic 1                  # v7.30: the first microphone alone, as v7.29 read it
+  python audiocomm_v7.py rx --listen 20 --channels 2         # v7.30: two microphones of one audio interface (or Aggregate Device)
 --play / --listen need the `sounddevice` package, --plot needs matplotlib.
 """
 import argparse
+import itertools
 import math
 import os
 import wave
@@ -236,6 +305,30 @@ MAX_PPM = 300
 FS_TX = 48000
 SOUND_TAPS = {14: (14, 13, 12, 2), 15: (15, 14), 16: (16, 15, 13, 4)}   # room sounding: MLS orders, primitive polynomials
 SOUND_AMP = 0.35
+# v7.29: every response of the sounding is high-pass filtered: Blackman-windowed sinc, -6 dB at SOUND_HP, 2 SOUND_HP_K + 1
+# taps (flat within 0.1 dB from 1 kHz, below -60 dB under 0.78 kHz). Below 1 kHz a laptop's speaker gives little of the
+# MLS, while voices and handling noise are strongest there. The frequency response starts at SOUND_F0.
+SOUND_HP, SOUND_HP_K, SOUND_F0 = 900, 480, 1000
+# v7.29: the periods are realigned only if their responses agree: the median of the peaks of their normalized cross-correlations
+# with the first period's response (1: equal) must reach SOUND_AGREE; below it they are mostly noise (talk 15 dB over the
+# sounding) and the shifts are random. SOUND_DRIFT: the largest clock offset the periods may show, 2500 ppm of a period: the
+# postamble accepts 1000 ppm, and an echo as strong as the direct sound, or lost samples, can move it as much again.
+# SOUND_REV: DRR, C50 and the delay spread need the reverberation to start at least 6 dB over the noise (its first 4 ms after
+# the direct sound's 2.5 ms), the decay not having met the noise before; then at most about a third of its energy is
+# under the noise. Otherwise they are not measurable.
+SOUND_AGREE, SOUND_DRIFT, SOUND_REV = 0.2, 0.0025, 4
+# v7.30: several microphones of one recorder (a WAV with several channels). The delay between two of them is looked for
+# within +-(MIC_SPACING / C_AIR + MIC_MARGIN): as far apart as they can be, plus the width of the correlation's peak. It is
+# measured in MIC_BAND, where every frame lies (from 2.3 kHz for the wide bands, 3.2 kHz for the usual band and hopping,
+# 4 and 8 kHz for the fixed tones; up to 20.5 kHz): below it voices, ventilation and handling noise, much the same at both
+# microphones, would pull the peak towards no delay. The cross-spectrum is summed over blocks of MIC_BLOCK samples (85 ms,
+# Hann window, half overlap): blocks much shorter than the reverberation turn its long tail into noise that the sum over
+# blocks averages out, while the direct sound, a fraction of a millisecond apart, stays within each block. Far away the
+# highest peak is not always the direct sound's (8 to 11 model rooms of 16 at DRR -12 dB, 12 to 16 within the 3 highest):
+# the sum is tried at up to MIC_TRIES peaks, the next only while a frame found is not vouched for by its code. A channel
+# whose power in the band is under MIC_SILENT times the loudest's (60 dB) is not used.
+MIC_SPACING, MIC_MARGIN, C_AIR = 0.2, 2e-4, 343.0
+MIC_BAND, MIC_BLOCK, MIC_TRIES, MIC_SILENT = (2300.0, 20500.0), 4096, 3, 1e-6
 
 
 def prbs(n):
@@ -289,6 +382,7 @@ def bit_sets(M):
 CODES = ["none", None, "conv", "rs", "turbo", "turbo3", "turbo4"]   # 1: Hamming (7,4) until v6
 TURBO_R = {"turbo": 2, "turbo3": 3, "turbo4": 4}   # turbo codes: rate 1/r
 RS_K, RS_P = 223, 32
+CRS_K, CRS_MIN = 168, 16   # v7.28, 'convrs': message bytes per block at most, parity bytes at least
 
 
 def coded_length(code, n0):
@@ -303,6 +397,8 @@ def coded_length(code, n0):
         return 3 * n0 + 12
     if code == "turbo4":
         return 4 * n0 + 18
+    if code == "convrs":                         # v7.28
+        return 2 * (8 * sum(k + P for k, P in crs_layout(math.ceil(n0 / 8))) + 6)
     if code == "rs":
         K = math.ceil(n0 / 8)
         return 8 * (K + RS_P * math.ceil(K / RS_K))
@@ -517,23 +613,31 @@ def gpow(e):
     return GF_EXP[e % 255]
 
 
-RS_GEN = [1]
-for _i in range(RS_P):
-    _h = RS_GEN + [0]
-    for _j, _c in enumerate(RS_GEN):
-        _h[_j + 1] ^= gmul(_c, gpow(_i))
-    RS_GEN = _h
+_RS_GENS = {}
 
 
-def rs_encode_block(msg):
-    """Systematic: the message bytes, then 32 parity bytes."""
-    r = [0] * RS_P
+def rs_gen(P):
+    """v7.28: the generator polynomial for P parity bytes."""
+    if P not in _RS_GENS:
+        g = [1]
+        for i in range(P):
+            h = g + [0]
+            for j, c in enumerate(g):
+                h[j + 1] ^= gmul(c, gpow(i))
+            g = h
+        _RS_GENS[P] = g
+    return _RS_GENS[P]
+
+
+def rs_encode_block(msg, P=RS_P):
+    """Systematic: the message bytes, then P parity bytes (32; v7.28: any even number)."""
+    r, G = [0] * P, rs_gen(P)
     for m in msg:
         f = m ^ r[0]
         r = r[1:] + [0]
         if f:
-            for j in range(RS_P):
-                r[j] ^= gmul(RS_GEN[j + 1], f)
+            for j in range(P):
+                r[j] ^= gmul(G[j + 1], f)
     return list(msg) + r
 
 
@@ -544,14 +648,14 @@ def _poly_eval(p, x):
     return acc
 
 
-def rs_decode_block(cw):
+def rs_decode_block(cw, P=RS_P):
     """Berlekamp-Massey + Chien + Forney. Returns (message, number of corrected bytes or None if it failed)."""
-    n, k = len(cw), len(cw) - RS_P
-    S = [_poly_eval(cw, gpow(j)) for j in range(RS_P)]
+    n, k = len(cw), len(cw) - P
+    S = [_poly_eval(cw, gpow(j)) for j in range(P)]
     if not any(S):
         return list(cw[:k]), 0
     C, B, L, m, b = [1], [1], 0, 1, 1
-    for i in range(RS_P):
+    for i in range(P):
         d = S[i]
         for j in range(1, L + 1):
             d ^= gmul(C[j] if j < len(C) else 0, S[i - j])
@@ -567,8 +671,8 @@ def rs_decode_block(cw):
         else:
             m += 1
     lam = C[:L + 1]
-    omega = [0] * RS_P
-    for i in range(RS_P):
+    omega = [0] * P
+    for i in range(P):
         for j in range(min(L, i) + 1):
             omega[i] ^= gmul(lam[j], S[i - j])
     out, found = list(cw), 0
@@ -579,7 +683,7 @@ def rs_decode_block(cw):
         if val:
             continue
         om = 0
-        for i in range(RS_P):
+        for i in range(P):
             om ^= gmul(omega[i], gpow(-p * i))
         dl = 0
         for j in range(1, L + 1, 2):
@@ -588,7 +692,7 @@ def rs_decode_block(cw):
             return list(cw[:k]), None
         out[n - 1 - p] ^= gmul(gpow(p), gdiv(om, dl))
         found += 1
-    if found != L or any(_poly_eval(out, gpow(j)) for j in range(RS_P)):
+    if found != L or any(_poly_eval(out, gpow(j)) for j in range(P)):
         return list(cw[:k]), None
     return out[:k], L
 
@@ -621,6 +725,41 @@ def rs_decode(c, n0):
     res = [rs_decode_block(cw) for cw in cws]
     msg = np.array([v for r in res for v in r[0]], dtype=np.uint8)
     return np.unpackbits(msg)[:n0].astype(int), sum(r[1] is None for r in res), len(res)
+
+
+# ---- v7.28: Reed-Solomon, then the convolutional code ("convrs", the tone modes) ----
+# As crsEncode / crsDecode in acoustic_modem_v7.html. The Viterbi decoder's mistakes come in short bursts, a few wrong
+# bytes each, which a Reed-Solomon code over bytes corrects best. The message bytes are split evenly over blocks of at
+# most CRS_K; a block of k bytes gets P = max(CRS_MIN, 2 ceil(k / 4)) parity bytes and corrects P / 2 wrong bytes. The
+# blocks are sent byte-interleaved, then through the convolutional code and the interleaver.
+def crs_layout(K):
+    """[(message bytes, parity bytes)] of each block."""
+    B = math.ceil(K / CRS_K)
+    ks = [K // B + (1 if i < K % B else 0) for i in range(B)]
+    return [(k, max(CRS_MIN, 2 * math.ceil(k / 4))) for k in ks]
+
+
+def crs_encode(d):
+    d = np.asarray(d, dtype=np.uint8)
+    by = [int(v) for v in np.packbits(d)]
+    s, cws = 0, []
+    for k, P in crs_layout(len(by)):
+        cws.append(rs_encode_block(by[s:s + k], P))
+        s += k
+    return np.unpackbits(np.array([cws[i][j] for i, j in _rs_order([len(c) for c in cws])], dtype=np.uint8)).astype(int)
+
+
+def crs_decode(c, n0):
+    """c: the Viterbi decoder's bits. Returns (n0 message bits, failed blocks, blocks, bytes corrected)."""
+    lay = crs_layout(math.ceil(n0 / 8))
+    lens = [k + P for k, P in lay]
+    by = np.packbits(np.asarray(c, dtype=np.uint8))
+    cws = [[0] * n for n in lens]
+    for q, (i, j) in enumerate(_rs_order(lens)):
+        cws[i][j] = int(by[q])
+    res = [rs_decode_block(cw, P) for cw, (k, P) in zip(cws, lay)]
+    msg = np.array([v for r in res for v in r[0]], dtype=np.uint8)
+    return np.unpackbits(msg)[:n0].astype(int), sum(r[1] is None for r in res), len(res), sum(r[1] or 0 for r in res)
 
 
 # ---- v7: LDPC codes of 5G NR (3GPP TS 38.212: 5.2.2 segmentation, 5.3.2 encoding, 5.4.2.1 rate matching), rates 1/4
@@ -1194,6 +1333,8 @@ def encode_fec(code, d):
         return interleave(ldpc_encode(d, LDPC_R[code]))
     if code == "conv":
         return interleave(conv_encode(d))
+    if code == "convrs":                         # v7.28
+        return interleave(conv_encode(crs_encode(d)))
     if code in TURBO_R:
         return interleave(turbo_encode(d, TURBO_R[code]))
     if code == "rs":
@@ -1221,6 +1362,9 @@ def decode_fec(code, n0, llr, lim=4):
         return ldpc_decode(deinterleave(llr), n0, LDPC_R[code])[0], None
     if code == "conv":
         return conv_decode(deinterleave(llr), n0, lim), None
+    if code == "convrs":                         # v7.28: the Viterbi decoder, then Reed-Solomon
+        bits, fails, _, _ = crs_decode(conv_decode(deinterleave(llr), len(llr) // 2 - 6, lim), n0)
+        return bits, fails
     if code in TURBO_R:
         return turbo_decode(deinterleave(llr), n0, lim, 8, TURBO_R[code])[0], None
     if code == "rs":
@@ -1361,6 +1505,50 @@ def soft_llr(soft, cal, E, g=1.0):
                                                 for s0, s1 in sets], axis=1)
 
 
+# ---- v7.28: is the signal there? ----
+# level_track divides the energies by the local signal level, which is right while the disturbance is the signal's own
+# echo. Where the signal is missing (a hand over the microphone, an interruption) the level falls to its floor and
+# whatever is left, noise or speech, is amplified and read as confident tones: wrong half of the time. So each symbol
+# also gets the probability that a tone is there at all, from a hidden two-state chain (signal / no signal) run along
+# the symbols by the forward-backward algorithm, and its soft values are multiplied by it.
+# What a symbol says: the tones' shares of its power, x_m = E_m^2 / sum, which do not depend on the level. Without a
+# signal the M powers are alike (exponential), and the shares are uniform over the simplex. With one, the tone sent has
+# (1 + rho) times the mean power of the others, which gives the likelihood ratio
+#     LR = (1 / M) sum_m (1 + rho)^-1 (1 - x_m rho / (1 + rho))^-M.
+# rho is a design SNR: the frame's own SNR per symbol (from the calibration) divided by GAP_DIV, at most GAP_RHO, so
+# that a faded signal still counts as one and a weak frame gives ratios near 1, where nothing is thrown away.
+GAP_DIV, GAP_RHO = 2.0, 16.0       # design SNR = the calibrated SNR / GAP_DIV, at most GAP_RHO
+GAP_PRIOR, GAP_MEAN = 0.05, 0.25   # share of the symbols without a signal a priori; mean length of a gap, s
+
+
+def tone_presence(E, cal, baud):
+    """v7.28: for each symbol, the probability that the signal is there (see above). E[m]: energies of tone m."""
+    E2 = np.asarray(E, dtype=float) ** 2
+    M, n = E2.shape
+    rho = min(float(np.mean([t["mu"] ** 2 / (2 * t["s2"]) for t in cal])) / GAP_DIV, GAP_RHO)
+    q = rho / (1 + rho)
+    s = E2.sum(axis=0)
+    x = np.where(s > 0, E2 / np.where(s > 0, s, 1.0), 1.0 / M)
+    lr = ((1 - q * x) ** -M).sum(axis=0) / (M * (1 + rho))
+    pb = min(0.5, 1 / (GAP_MEAN * baud))                    # no signal -> signal
+    pa = pb * GAP_PRIOR / (1 - GAP_PRIOR)                   # signal -> no signal
+    f = np.empty(n)                                         # forward: P(signal | this symbol and those before)
+    p = 1 - GAP_PRIOR
+    for j in range(n):
+        ps = p * (1 - pa) + (1 - p) * pb
+        a1 = ps * lr[j]
+        p = a1 / (a1 + 1 - ps)
+        f[j] = p
+    w = np.empty(n)
+    b1 = b0 = 1.0                                           # backward: what the symbols after say, signal / no signal
+    for j in range(n - 1, -1, -1):
+        w[j] = f[j] * b1 / (f[j] * b1 + (1 - f[j]) * b0)
+        e1 = lr[j] * b1
+        n1, n0 = (1 - pa) * e1 + pa * b0, pb * e1 + (1 - pb) * b0
+        b1, b0 = n1 / (n1 + n0), n0 / (n1 + n0)
+    return w
+
+
 def post_errors(pE, S):
     """Bit errors on the known postamble, from the hard decisions (strongest tone)."""
     K = int(math.log2(len(pE)))
@@ -1396,12 +1584,15 @@ def crc8(bits):
 
 
 def header_bits(typ, a, b, code, rate, tones, M=2, ofdm=None, omap="dqpsk", sc=False, nt=None, wide=False):
+    crs = code == "convrs"                       # v7.28: the convolutional code's field, and the CRC xor 0x33 (OFDM_MASKS[1]) on a tone frame
+    if crs and (sc or ofdm is not None or typ > 1):
+        raise ValueError("convrs (Reed-Solomon, then the convolutional code) is for the tone modes")
     if code in TYPE3_CODES:                      # v7: type 3, the LDPC (v7.3: or polar) code's index in the code field (b = 0: a text)
         typ, c = 3, TYPE3_CODES.index(code)
     elif code == LDPC56:                         # v7.6: type 0 or 1, the code field 7 (the single carrier's wide band: 2)
         c = 2 if sc and wide else 7
     else:
-        c = CODES.index(code)                    # codes 4 to 7: field c mod 4 and the CRC inverted
+        c = CODES.index("conv" if crs else code)   # codes 4 to 7: field c mod 4 and the CRC inverted
     if sc:                                       # v5, single carrier: tone set 3, rate field 2, the training in a's and b's top bits
         t, four, r, T = 3, True, SC_FIELD, SC_TCODE[nt or SC_NC]
         a, b = a | (T >> 1) << 10, b | (T & 1) << 10
@@ -1421,7 +1612,7 @@ def header_bits(typ, a, b, code, rate, tones, M=2, ofdm=None, omap="dqpsk", sc=F
     ow = ofdm is not None and bool(ofdm.get("wide"))   # v7.21: wide OFDM
     slot = SC_SLOT.get(omap, omap) if sc or ow else omap   # v7.5: 1024QAM in 8PSK's place
     mask = msb((0xFF if c >> 2 else 0) ^ (OFDM_MASKS[OFDM_MAPS.index(slot)] if ofdm is not None or sc else 0)
-               ^ (SC_FAST_MASK if sc and wide == 2 else 0) ^ (OFDM_WIDE_MASK if ow else 0), 8)   # v7.19: the fast wide band
+               ^ (SC_FAST_MASK if sc and wide == 2 else 0) ^ (OFDM_WIDE_MASK if ow else 0) ^ (OFDM_MASKS[1] if crs else 0), 8)   # v7.19: the fast wide band
     return encode_fec("conv", np.array(v + [x ^ k for x, k in zip(crc8(v), mask)]))
 
 
@@ -1709,14 +1900,16 @@ def upsample2(I):
 
 
 def write_wav(path, x, fs):
+    x = np.asarray(x)                                         # v7.30: samples x channels writes several channels
     with wave.open(path, "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(fs)
+        w.setnchannels(1 if x.ndim == 1 else x.shape[1]); w.setsampwidth(2); w.setframerate(fs)
         w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
 
 
-def read_wav(path):
+def read_wav(path, channels=False):
     """16-, 24- or 32-bit PCM WAV, or 32- or 64-bit float WAV (v7: the page's telemetry uploads) -> (first channel as
-    float, fs). Reads the RIFF chunks itself: the wave module knows integer PCM only."""
+    float, fs); v7.30: channels=True, every channel (samples x channels). Reads the RIFF chunks itself: the wave module
+    knows integer PCM only."""
     with open(path, "rb") as f:
         b = f.read()
     if b[:4] != b"RIFF" or b[8:12] != b"WAVE":
@@ -1740,15 +1933,16 @@ def read_wav(path):
     sw = bits // 8
     data = data[:len(data) // (sw * ch) * sw * ch]
     if tag == 3 and sw in (4, 8):                             # IEEE float
-        return np.frombuffer(data, dtype="<f4" if sw == 4 else "<f8").reshape(-1, ch)[:, 0].astype(float), fs
-    if tag == 1 and sw == 3:                                  # 24-bit PCM: three bytes, little-endian, signed
-        a = np.frombuffer(data, dtype=np.uint8).reshape(-1, ch, 3)[:, 0, :].astype(np.int32)
-        v = a[:, 0] | (a[:, 1] << 8) | (a[:, 2] << 16)
-        return np.where(v >= 1 << 23, v - (1 << 24), v) / float(2 ** 23), fs
-    if tag == 1 and sw in (2, 4):
-        y = np.frombuffer(data, dtype={2: "<i2", 4: "<i4"}[sw]).reshape(-1, ch)[:, 0]
-        return y / float(2 ** (8 * sw - 1)), fs
-    raise ValueError(f"{path}: format {tag}, {bits} bits not supported")
+        Y = np.frombuffer(data, dtype="<f4" if sw == 4 else "<f8").reshape(-1, ch).astype(float)
+    elif tag == 1 and sw == 3:                                # 24-bit PCM: three bytes, little-endian, signed
+        a = np.frombuffer(data, dtype=np.uint8).reshape(-1, ch, 3).astype(np.int32)
+        v = a[:, :, 0] | (a[:, :, 1] << 8) | (a[:, :, 2] << 16)
+        Y = np.where(v >= 1 << 23, v - (1 << 24), v) / float(2 ** 23)
+    elif tag == 1 and sw in (2, 4):
+        Y = np.frombuffer(data, dtype={2: "<i2", 4: "<i4"}[sw]).reshape(-1, ch) / float(2 ** (8 * sw - 1))
+    else:
+        raise ValueError(f"{path}: format {tag}, {bits} bits not supported")
+    return (Y if channels else np.ascontiguousarray(Y[:, 0])), fs
 
 
 # ---------------------------------------------------------------- tone hopping
@@ -2143,6 +2337,20 @@ def ofdm_symbols(bits, mode, omap="dqpsk"):
     return np.clip(np.hstack([x[:, N - CP:], x]).ravel(), -0.9, 0.9)
 
 
+def band_only(y, a, b, fs, f0, f1, edge=400.0):
+    """v7.24: a copy of y whose stretch [a, b) keeps only f0 to f1 Hz (raised-cosine edges, edge Hz wide, outside
+    them); the rest as it is. A room's rumble below the band (ventilation, traffic) leaks through the FFT windows'
+    side lobes into the subcarriers, and the search for samples lost or repeated compares raw samples (gaps)."""
+    a, b = max(0, int(a)), min(len(y), int(math.ceil(b)))
+    out = np.array(y, dtype=float)
+    if b - a < 64:
+        return out
+    n = nfft(b - a)
+    w = np.clip(np.minimum(np.fft.rfftfreq(n, 1 / fs) - (f0 - edge), f1 + edge - np.fft.rfftfreq(n, 1 / fs)) / edge, 0, 1)
+    out[a:b] = np.fft.irfft(np.fft.rfft(out[a:b], n) * (0.5 - 0.5 * np.cos(np.pi * w)), n)[:b - a]
+    return out
+
+
 def frac_read(y, t, A=16):
     """y at the fractional sample positions t: band-limited interpolation, a sinc with a Hann window, A samples each side."""
     t = np.asarray(t, dtype=float)
@@ -2196,6 +2404,9 @@ def ofdm_receive(y, fs, t0, mode, ns, nc, omap="dqpsk"):
     ref = np.exp(1j * ofdm_reference(K))
     sc = fs / FS_TX
     pad = N // 2
+    # v7.24: the part's stretch of the recording in the band only (band_only); in a small amphitheatre the ventilation's
+    # rumble, 22 to 31 dB stronger than the noise in the band, cost the chat's Robust a seat of 8 with the Mac 10 dB quieter
+    y = band_only(y, t0 - 2 * N * sc, t0 + ((ns + 2) * L + 2 * N) * sc * (1 + 1e-3), fs, kk[0] * FS_TX / N, kk[-1] * FS_TX / N)
     n = np.arange(-pad, L + pad)                              # each symbol read on its own: grid position i L + m is r[i, m + pad]
 
     def read(eps, S=None):                                    # S: each symbol's shift, the samples lost (< 0) or repeated before it
@@ -2531,9 +2742,9 @@ SC_BEND = 0.75           # v7.17: the SNR after the equalizer counts the room's 
                          # (median). 0.5: 69 of 70, 1 of 2; 1: 68 of 69, 0 of 0. None: v7.16
 SC_NA = 1280             # TA: the first block's own training, before its TC
 SC_NC = 1280             # TC, the training block, by default (medium)
-SC_TRAIN = {"short": 640, "medium": 1280, "long": 2560}   # TC: the sender's choice; like OFDM's guard, it sets the
-SC_TCODE = {1280: 0, 640: 1, 2560: 2}                     # longest room the receiver can learn, for some rate (header code)
-SC_TAPS = {640: (256,), 1280: (512,), 2560: (512, 1024)}  # rooms fitted (taps, 64 before the first strong arrival): each
+SC_TRAIN = {"short": 640, "medium": 1280, "long": 2560, "burst": 512}   # TC: the sender's choice; like OFDM's guard, it sets the
+SC_TCODE = {1280: 0, 640: 1, 2560: 2, 512: 3}                     # longest room the receiver can learn, for some rate (header code)
+SC_TAPS = {640: (256,), 1280: (512,), 512: (512,), 2560: (512, 1024)}  # rooms fitted (taps, 64 before the first strong arrival): each
                          # later TC gives TC - taps + 1 rows that see it alone, at least 1.5 taps' worth; with the long
                          # TC the receiver keeps 1024 taps when they leave less (their own error counted)
 SC_D = 4800              # at most this many data symbols between two training blocks
@@ -2572,9 +2783,25 @@ SC_TAIL_LAZY = True      # v7.20: the long echo (SC_TAIL) only if a first pass w
 SC_REL = 1.0             # ridge prior of a training block's room: the one before, give or take its own size (a weak
                          # pull; a tight one, -20 dB, cost 2 to 7 dB on our recordings when people moved)
 SC_MAX_PPM = 500         # clock offset plus a moving phone
-SC_EST = ("ls", "mmse")  # the receiver's estimate of the room on the first block: least squares (default) or MMSE with
-                         # a prior power per tap learned from a least-squares pilot; on Sheng's recordings with noise
-                         # added, MMSE decoded at the same SNR as least squares or 1 dB lower (v5/taps/tap_estimation.md)
+SC_EST = ("whole", "ls", "mmse")   # the receiver's estimate of the room. 'whole' (v7.25, the default): one room of
+                         # SC_RELEARN_TAPS taps for the whole part plus, at each training block, a correction of its
+                         # first taps (half the medium training's room: 256 on the usual band, 20 ms after the first
+                         # strong arrival), blended between two blocks; one estimator before the first pass and after
+                         # every pass, one detector over the whole part (sc_whole). It replaces steps 4 to 6: the rooms
+                         # per block, the long echo (v7.13), the room learned again (v7.2, v7.18) and the segments' own
+                         # corrections (v7.8). With every symbol known, 106 recorded frames: one room for the part
+                         # leaves a median SNR of 21.3 dB, the heads that follow time 2.3 dB more; the tail does not
+                         # move. 188 frames: 110 decode instead of 106, none lost; 92 instead of 76 at the first pass;
+                         # 1.22 passes instead of 1.62 where both decode; a pass costs 1.3 times as much.
+                         # 'ls', 'mmse': v7.24's receiver, a room per training block, the first block's by least
+                         # squares or by MMSE with a prior power per tap learned from a least-squares pilot; on
+                         # Sheng's recordings with noise added, MMSE decoded at the same SNR as least squares or 1 dB
+                         # lower (v5/taps/tap_estimation.md)
+SC_RHO = (0.01, 0.002, 1e-4)   # v7.25: how much the heads move from one block to the next, as a share of their power: the
+                         # first guess, then the least it may be found while the training alone speaks (short stretches
+                         # cannot prove a room still) and once the decoder's soft symbols are there. Recordings, every
+                         # symbol known: a median of 0.0056 (22.5 dB under the heads), quartiles 0.0028 and 0.0125
+SC_PDP_SM = 65           # v7.25: the room's power along the delay is its taps' power smoothed over this many taps (7 ms)
 SC_SMOOTH = 33           # MMSE: taps over which the pilot's power is averaged into the prior
 SC_GAP_MAX = 1024        # v5.1: the time map also looks this many samples farther, for samples the microphone lost or
 SC_GAP_COH = 1.5         # repeated between two training blocks; such a jump is a gap if the blocks agree this much
@@ -2609,10 +2836,10 @@ SC_GS = {w: sc_rrc(beta=SC_PULSES[w][0], sps=v[1], span=SC_PULSES[w][1]) for w, 
 # by sounding), the same symbols lost 1.7 to 3.3 dB of SNR, the same durations gained 0.9 to 2.9 dB over the usual band;
 # v7.19, the fast wide band (2): 7/6 the wide band's symbols, in multiples of 32
 SC_SIZES = {False: (SC_NA, SC_NC, SC_TRAIN, SC_TCODE, SC_TAPS, SC_D, SC_RELEARN_TAPS, SC_GAP_MAX, SC_GAP_EDGE),
-            True: (1792, 1792, {"short": 896, "medium": 1792, "long": 3584}, {1792: 0, 896: 1, 3584: 2},
-                   {896: (352,), 1792: (704,), 3584: (704, 1408)}, 6720, 2944, 2048, 1200),
-            2: (2080, 2080, {"short": 1056, "medium": 2080, "long": 4192}, {2080: 0, 1056: 1, 4192: 2},
-                {1056: (416,), 2080: (832,), 4192: (832, 1632)}, 7840, 3424, 2048, 1200)}
+            True: (1792, 1792, {"short": 896, "medium": 1792, "long": 3584, "burst": 704}, {1792: 0, 896: 1, 3584: 2, 704: 3},
+                   {896: (352,), 1792: (704,), 704: (704,), 3584: (704, 1408)}, 6720, 2944, 2048, 1200),
+            2: (2080, 2080, {"short": 1056, "medium": 2080, "long": 4192, "burst": 832}, {2080: 0, 1056: 1, 4192: 2, 832: 3},
+                {1056: (416,), 2080: (832,), 832: (832,), 4192: (832, 1632)}, 7840, 3424, 2048, 1200)}
 
 
 def sc_set_band(wide):
@@ -2637,10 +2864,15 @@ def xorshift32(seed, n):
     return np.array(out, dtype=np.int64)
 
 
+def sc_prefix(nt):
+    """Length of the opening block before its copy of the recurring pilot."""
+    return SC_TRAIN["long"] - nt if nt == SC_TRAIN["burst"] else SC_NA
+
+
 def sc_training(nt=SC_NC):
     """TA and TC (nt symbols): QPSK symbols exp(j pi/2 (q + 1/2)), q = the top two bits of xorshift32 seeded 0x5C0A
     and 0x5C0C (a shorter TC is the start of a longer one)."""
-    return [np.exp(1j * np.pi / 2 * ((xorshift32(s, n) >> 30) + 0.5)) for s, n in ((0x5C0A, SC_NA), (0x5C0C, nt))]
+    return [np.exp(1j * np.pi / 2 * ((xorshift32(s, n) >> 30) + 0.5)) for s, n in ((0x5C0A, sc_prefix(nt)), (0x5C0C, nt))]
 
 
 def sc_axis(omap):
@@ -2657,7 +2889,8 @@ def sc_layout(ns, nt=SC_NC):
     and a TC of nt symbols."""
     nseg = max(1, -(-ns // SC_D))
     lens = [ns // nseg + (i < ns % nseg) for i in range(nseg)]
-    blocks, segs, t = [(0, SC_NA + nt)], [], SC_NA + nt
+    t = sc_prefix(nt) + nt
+    blocks, segs = [(0, t)], []
     for n in lens:
         segs.append((t, t + n))
         t += n
@@ -2685,7 +2918,7 @@ def sc_symbols(bits, omap, nt=SC_NC):
     ta, tc = sc_training(nt)
     blocks, segs, n = sc_layout(ns, nt)
     x = np.zeros(n, dtype=complex)
-    x[:SC_NA], x[SC_NA:SC_NA + nt] = ta, tc
+    x[:len(ta)], x[len(ta):blocks[0][1]] = ta, tc
     q = 0
     for (a, b), (c, d) in zip(segs, blocks[1:]):
         x[a:b], x[c:d] = s[q:q + b - a], tc
@@ -2759,20 +2992,24 @@ class SCMask:
         return self.op.spectrum(n)
 
 
-def cg(op, b, x0=None, it=200, tol=1e-6):
+def cg(op, b, x0=None, it=200, tol=1e-6, inv_diag=None):
     """Conjugate gradients for op(x) = b, op Hermitian positive."""
     x = np.zeros_like(b) if x0 is None else x0.copy()
     r = b - op(x)
-    p, rs, b2 = r.copy(), np.vdot(r, r).real, np.vdot(b, b).real
+    z = r if inv_diag is None else inv_diag * r
+    rs, b2 = np.vdot(r, r).real, np.vdot(b, b).real
+    p, rz = z.copy(), rs if inv_diag is None else np.vdot(r, z).real
     for _ in range(it):
         if rs <= tol ** 2 * b2:
             break
         Ap = op(p)
-        a = rs / np.vdot(p, Ap).real
+        a = rz / np.vdot(p, Ap).real
         x += a * p
         r -= a * Ap
-        rn = np.vdot(r, r).real
-        p, rs = r + rn / rs * p, rn
+        z = r if inv_diag is None else inv_diag * r
+        rs = np.vdot(r, r).real
+        rn = rs if inv_diag is None else np.vdot(r, z).real
+        p, rz = z + rn / rz * p, rn
     return x
 
 
@@ -3076,11 +3313,15 @@ def sc_read(y, t, a=8):
 
 
 def _env_xcorr(z, p):
-    """|analytic cross-correlation| of z with p at lags 0 .. len(z) - len(p)."""
+    """|analytic cross-correlation| of z with p at lags 0 .. len(z) - len(p), both sampled at SC_FS. v7.24: in the
+    frame's band only, SC_FC +- SC_RS (1 + SC_BETA) / 2. The blocks' delays (the clock, sc_receive's step 2) correlate
+    two recorded stretches, so a rumble below the band correlated with itself: in a small amphitheatre (ventilation
+    22 to 31 dB stronger than the noise in the band) and the Mac 10 dB quieter, it outweighed the frame there."""
     N = nfft(len(z) + len(p))
     X = np.fft.fft(z, N) * np.conj(np.fft.fft(p, N))
     X[N // 2:] = 0
     X[1:N // 2] *= 2
+    X[:N // 2][np.abs(np.arange(N // 2) * SC_FS / N - SC_FC) > SC_RS * (1 + SC_BETA) / 2] = 0   # v7.24: the band only
     return np.abs(np.fft.ifft(X))[:len(z) - len(p) + 1]
 
 
@@ -3156,31 +3397,47 @@ def sc_clock0(y, fs, T0, nt, L):
     return (d10 - d01) / 2 / (P5 * (mid - L))
 
 
-def sc_split(y, rho, t, p, u):
+def sc_split(y, rho, t, p, u, back=None, min_gain=1.0):
     """v5.1: a jump at sample u of the waveform p sent, which arrives near sample t of the recording y. The envelope of
     the correlation of the recording with p's part before u, against that of its part after (cross-correlated, so
-    the room cancels): the jump in samples of the recording; and the first strong arrival of the part before."""
+    the room cancels): the jump in samples of the recording; and the first strong arrival of the part before.
+    v7.23: back, the first arrival's reach as sc_t0_back gives it (default SC_T0_BACK); the window reaches as far."""
     G = SC_GAP_MAX
-    lo, n = t - rho * (round(SC_T0_BACK * SC_FS) + G), round(2 * SC_T0_BACK * SC_FS) + 2 * G
+    B = max(round(SC_T0_BACK * SC_FS), back or 0)
+    lo, n = t - rho * (B + G), 2 * B + 2 * G
     pb, pq = p[:u - SC_GAP_SPAN], p[u + SC_GAP_SPAN:]
     cb = _env_xcorr(sc_read(y, lo + rho * np.arange(n + len(pb))), pb)
     cq = _env_xcorr(sc_read(y, lo + rho * (u + SC_GAP_SPAN + np.arange(n + len(pq)))), pq)
     xc = np.correlate(np.r_[np.zeros(G), cq, np.zeros(G)], cb, "valid")   # lags -G .. G
-    return (_peak(xc, int(np.argmax(xc))) - G) * rho, lo + rho * _peak(cb, sc_first_arrival(cb))
+    peak = int(np.argmax(xc))
+    delay = _peak(xc, peak) - G if xc[peak] >= min_gain * xc[G] else 0.0
+    return delay * rho, lo + rho * _peak(cb, sc_first_arrival(cb, B))
 
 
 SC_T0_FRAC, SC_T0_BACK = 0.5, 0.015   # timing: the earliest arrival with half the strongest's correlation, up to 15 ms before it
+SC_T0_KEEP = 64          # v7.23: ... or as far before it as the first block's room holds, the strongest this many taps inside
+                         # its end (sc_t0_back). In a small amphitheatre (Bâtiment Eiffel, 2026-11-13) one seat's strongest
+                         # arrival came 26 ms after a direct sound 0.88 as strong: 15 ms back stopped at an echo 15 ms late,
+                         # the direct sound fell before the room's SC_PRE taps, and every usual-band frame failed there
 
 
-def sc_first_arrival(env):
+def sc_first_arrival(env, back=None):
     """Index of the first strong arrival in the envelope correlation env: the earliest local peak at least SC_T0_FRAC
-    of the strongest, within SC_T0_BACK seconds before it. Where a later echo is as strong as the direct sound, the
-    strongest peak would put the early paths before the room's SC_PRE taps, where nothing is fitted."""
+    of the strongest, within SC_T0_BACK seconds before it (v7.23: within back samples, if given). Where a later echo is
+    as strong as the direct sound, the strongest peak would put the early paths before the room's SC_PRE taps, where
+    nothing is fitted."""
     i = int(np.argmax(env))
-    for j in range(max(1, i - round(SC_T0_BACK * SC_FS)), i):
+    for j in range(max(1, i - (round(SC_T0_BACK * SC_FS) if back is None else back)), i):
         if env[j] >= SC_T0_FRAC * env[i] and env[j] >= env[j - 1] and env[j] > env[j + 1]:
             return j
     return i
+
+
+def sc_t0_back(L):
+    """v7.23: how far before the strongest arrival the first strong one is looked for, in samples of SC_FS: as far as
+    the first block's room of L taps still holds the strongest SC_T0_KEEP taps inside its end, and at least
+    SC_T0_BACK. Usual band: 40 ms with medium or long training (512 taps), 15 ms with short (256)."""
+    return max(round(SC_T0_BACK * SC_FS), SC_SPS * (L - SC_PRE - SC_T0_KEEP))
 
 
 def sc_mmse_first(xA, y1, nA, L):
@@ -3249,6 +3506,84 @@ def sc_fits(snr_eq):
     return fits, (max(fits, key=lambda f: OFDM_BITS[f[0]] * frac(f[1])) if fits else None)
 
 
+SC_ADVICE_N = 1024                 # v7.27: band advice, Welch segments of 1024 samples (half overlapping)
+SC_ADVICE_NAMES = {False: "usual", True: "wide", 2: "fast"}
+
+
+def sc_rc_shape(f, wide):
+    """v7.27: the power shape of band `wide`'s pulse (a raised cosine, 1 in its flat part) at the frequencies f, Hz."""
+    rs, _, fc, _ = SC_BANDS[wide]
+    beta = SC_PULSES[wide][0]
+    a, f1, f2 = np.abs(np.asarray(f, dtype=float) - fc), (1 - beta) * rs / 2, (1 + beta) * rs / 2
+    return np.where(a <= f1, 1.0, np.where(a >= f2, 0.0, 0.5 * (1 + np.cos(np.pi / (beta * rs) * np.clip(a - f1, 0, None)))))
+
+
+def sc_welch(x, n=SC_ADVICE_N):
+    """v7.27: the mean power spectrum of x over segments of n samples, half overlapping, each with its mean removed
+    and a periodic Hann window (bins 0 to n / 2), as scWelch in the page; None if x is shorter than n."""
+    if len(x) < n:
+        return None
+    w = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n)
+    segs = np.stack([x[i:i + n] for i in range(0, len(x) - n + 1, n // 2)])
+    return np.mean(np.abs(np.fft.rfft((segs - segs.mean(axis=1, keepdims=True)) * w, axis=1)) ** 2, axis=0)
+
+
+def sc_band_advice(y, fs, p1, T0, t1, wide, nt, snr_eq):
+    """v7.27: which band would carry the most here, after a wide or fast frame (it sounds 2.3 to 20.5 kHz, where all
+    three bands lie; a usual frame sounds only its own band). The SNR per frequency: the single-carrier part (T0 + 50 ms
+    to t1 - 50 ms, samples of y) against the noise before the frame (p1 - 300 ms to p1 - 20 ms), so |H|^2 / N where the
+    frame's pulse has power. A band's linear MMSE equalizer, at the same transmit power, sees at each frequency nu of
+    its symbol rate rs the SNR Q(nu) = c / rs x sum_k G(nu + k rs) |H|^2 / N(nu + k rs) (G its pulse's power shape, the
+    aliases folded together), so 1 / mean(1 / (1 + Q)) - 1 after it; c is set so that the frame's own band reads
+    snr_eq, its SNR after the equalizer as measured. Then each band's fastest mode that fits (sc_fits) and what it
+    carries (sc_rate with the same kind of training, times the code rate). Returns None, or {"own": band, "snr": {band:
+    dB}, "mode": {band: (map, rate) or None}, "kbps": {band: kbit/s}, "best": band or None}, bands by name."""
+    if not wide or snr_eq is None:
+        return None
+    n, own = SC_ADVICE_N, (2 if wide == 2 else True)
+    y = np.asarray(y, dtype=float)
+    a0, a1 = max(0, int(round(p1 - 0.3 * fs))), max(0, int(round(p1 - 0.02 * fs)))
+    b0, b1 = max(0, int(round(T0 + 0.05 * fs))), min(len(y), int(round(t1 - 0.05 * fs)))
+    if a1 - a0 < 4 * n or b1 - b0 < 8 * n:
+        return None
+    pn, ps = sc_welch(y[a0:a1]), sc_welch(y[b0:b1])
+    f = np.arange(n // 2 + 1) * fs / n
+    pn = np.maximum(pn, 1e-12 * np.max(ps))
+    g0 = sc_rc_shape(f, own)
+    h2n = np.where(g0 > 0.02, np.maximum(ps - pn, 0) / pn / np.maximum(g0, 0.02), 0.0)   # |H|^2 / N, where the frame sounded
+    bands = [b for b in (False, True, 2) if np.sum(sc_rc_shape(f, b) * (g0 <= 0.02)) <= 0.01 * np.sum(sc_rc_shape(f, b))]
+
+    def eq_db(b, lc):                                  # band b's SNR after a linear MMSE equalizer, dB, power 10^lc
+        rs, fc = SC_BANDS[b][0], SC_BANDS[b][2]
+        m = int(math.ceil(rs / (fs / n)))
+        nu = ((np.arange(m) + 0.5) / m - 0.5) * rs
+        Q = np.zeros(m)
+        for k in (-1, 0, 1):
+            fk = fc + nu + k * rs
+            Q += sc_rc_shape(fk, b) * np.interp(fk, f, h2n, left=0.0, right=0.0)
+        return 10 * math.log10(max(m / np.sum(1 / (1 + Q * 10 ** lc / rs)) - 1, 1e-30))
+    lo, hi = -30.0, 30.0
+    if eq_db(own, hi) < snr_eq:
+        return None
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if eq_db(own, mid) < snr_eq else (lo, mid)
+    lc = (lo + hi) / 2
+    name = next((k for k, v in SC_SIZES[own][2].items() if v == nt), "medium")
+    frac = lambda r: int(r.split("/")[0]) / int(r.split("/")[1])
+    N, snr, mode, kbps = SC_ADVICE_NAMES, {}, {}, {}
+    for b in bands:
+        snr[N[b]] = eq_db(b, lc)
+        mode[N[b]] = sc_fits(snr[N[b]])[1]
+        mp = mode[N[b]]
+        kbps[N[b]] = sc_rate(mp[0], SC_SIZES[b][2][name], b) * frac(mp[1]) / 1000 if mp else 0.0
+    best = None
+    for b in kbps:
+        if kbps[b] > 0 and (best is None or kbps[b] > kbps[best]):
+            best = b
+    return {"own": N[own], "snr": snr, "mode": mode, "kbps": kbps, "best": best}
+
+
 def sc_tail(x, yy, wr, segs, chs, n0k, L, Lr):
     """v7.13: the room's echo past its first L taps, up to Lr, learned from every training block at once (x: the part's
     symbols, the data as 0; yy: its rows; wr: 1 on the rows the recording holds, but for gaps; chs, n0k: the blocks'
@@ -3299,13 +3634,378 @@ def sc_tail(x, yy, wr, segs, chs, n0k, L, Lr):
                       noise_db=float(10 * np.log10(ratio)), ratio=ratio)
 
 
-def sc_receive(y, fs, t0, omap, code, n0, nc, det="smap", verbose=False, nt=SC_NC, effort="fast", est="ls", swap=None, quick=False):
+# ---------------------------------------------------------------- v7.25: one room for the whole part, one detector
+class SCTV:
+    """v7.25: the room that follows time. rows = cb * s + sum_k phi_k . (d_k * s): cb the whole part's room (L taps),
+    d_k corrections of its first H taps at the knots kn (rows: the middle of each training block), blended linearly
+    between two knots and held before the first and after the last. Two uses, by FFTs: the symbols fixed and the taps
+    unknown (set_sym, rows, taps_adj: the estimate), the taps fixed and the symbols unknown (set_taps, fwd, adj: the
+    detector)."""
+    def __init__(self, ntot, L, H, kn):
+        self.ntot, self.L, self.H, self.kn = ntot, L, H, [float(k) for k in kn]
+        self.R = ntot + L - 1
+        self.N = nfft(self.R)
+        self.win, K = [], len(kn)
+        for k in range(K if K > 1 else 0):
+            ra, rb = (0 if k == 0 else int(kn[k - 1])), (self.R if k == K - 1 else int(kn[k + 1]))
+            i = np.arange(ra, rb)
+            if k == 0:
+                phi = np.clip((kn[1] - i) / (kn[1] - kn[0]), 0, 1)
+            elif k == K - 1:
+                phi = np.clip((i - kn[k - 1]) / (kn[k] - kn[k - 1]), 0, 1)
+            else:
+                phi = np.where(i < kn[k], (i - kn[k - 1]) / (kn[k] - kn[k - 1]), (kn[k + 1] - i) / (kn[k + 1] - kn[k]))
+            s0 = ra - H + 1
+            self.win.append((ra, rb, phi, s0, rb - s0, nfft(rb - s0 + H - 1)))
+
+    def _cut(self, s, s0, n):
+        out = np.zeros(n, dtype=complex)
+        lo, hi = max(s0, 0), min(s0 + n, self.ntot)
+        if hi > lo:
+            out[lo - s0:hi - s0] = s[lo:hi]
+        return out
+
+    def set_sym(self, s):
+        self.S = np.fft.fft(s, self.N)
+        self.Sw = [np.fft.fft(self._cut(s, w[3], w[4]), w[5]) for w in self.win]
+
+    def rows(self, cb, ds):
+        y = np.fft.ifft(self.S * np.fft.fft(cb, self.N))[:self.R]
+        for (ra, rb, phi, s0, n, Nk), Sw, d in zip(self.win, self.Sw, ds):
+            y[ra:rb] += phi * np.fft.ifft(Sw * np.fft.fft(d, Nk))[self.H - 1:self.H - 1 + rb - ra]
+        return y
+
+    def taps_adj(self, r, heads=True):
+        gb, gd = np.fft.ifft(np.fft.fft(r, self.N) * np.conj(self.S))[:self.L], []
+        for (ra, rb, phi, s0, n, Nk), Sw in zip(self.win if heads else [], self.Sw):
+            v = np.zeros(Nk, dtype=complex)
+            v[self.H - 1:self.H - 1 + rb - ra] = phi * r[ra:rb]
+            gd.append(np.fft.ifft(np.fft.fft(v) * np.conj(Sw))[:self.H])
+        return gb, gd
+
+    def set_taps(self, cb, ds):
+        self.C = np.fft.fft(cb, self.N)
+        self.Dw = [np.fft.fft(d, w[5]) for w, d in zip(self.win, ds)]
+
+    def fwd(self, s):
+        y = np.fft.ifft(np.fft.fft(s, self.N) * self.C)[:self.R]
+        for (ra, rb, phi, s0, n, Nk), D in zip(self.win, self.Dw):
+            y[ra:rb] += phi * np.fft.ifft(np.fft.fft(self._cut(s, s0, n), Nk) * D)[self.H - 1:self.H - 1 + rb - ra]
+        return y
+
+    def adj(self, r):
+        g = np.fft.ifft(np.fft.fft(r, self.N) * np.conj(self.C))[:self.ntot]
+        for (ra, rb, phi, s0, n, Nk), D in zip(self.win, self.Dw):
+            v = np.zeros(Nk, dtype=complex)
+            v[self.H - 1:self.H - 1 + rb - ra] = phi * r[ra:rb]
+            u = np.fft.ifft(np.fft.fft(v) * np.conj(D))[:n]
+            lo, hi = max(s0, 0), min(s0 + n, self.ntot)
+            g[lo:hi] += u[lo - s0:hi - s0]
+        return g
+
+
+class SCWholeOp:
+    """v7.25: the part's data symbols (at dpos) -> its rows through an SCTV whose taps are set, each row scaled by wr
+    (0 on the rows a gap smears or the recording does not hold). The interface of SCConv, for the detectors."""
+    def __init__(self, tv, dpos, wr, spec):
+        self.tv, self.dpos, self.wr, self.n, self.L, self.nr, self._spec = tv, dpos, wr, len(dpos), tv.L, tv.R, spec
+
+    def fwd(self, s):
+        f = np.zeros(self.tv.ntot, dtype=complex)
+        f[self.dpos] = s
+        return self.wr * self.tv.fwd(f)
+
+    def adj(self, r):
+        return self.tv.adj(self.wr * r)[self.dpos]
+
+    def spectrum(self, n=4096):
+        return self._spec
+
+
+def sc_smooth(a, n):
+    """The running mean of a over n values (n odd), the ends held."""
+    return np.convolve(np.r_[np.full(n // 2, a[0]), a, np.full(n // 2, a[-1])], np.ones(n) / n, mode="valid")[:len(a)]
+
+
+def sc_est_round(tv, yy, good, xm, xv, st, it=40, heads=True):
+    """v7.25: one round of the room's estimate. xm, xv: each symbol's mean and variance (a training symbol: itself and
+    0; a data symbol before the first pass: 0 and 1; afterwards the decoder's soft symbol). Weighted least squares with
+    a prior on every tap: row i weighs 1 / (N0 + v_i), v_i the echo there of what is still unsure (each symbol's
+    variance through the room's power; on the first rows also the echo of the control part, sent before the silence);
+    tap l of the room has prior power sig2_l (the room's power along the delay, sc_pdp_init), tap l of a head's
+    correction rho sig2_l. Solved by conjugate gradients from the taps of the round before. Then the noise: what the
+    weighted rows leave, less v and less the echo of the taps the prior holds back, the taps fitted counted (dof).
+    Updates st: cb, ds, N0, J and Jk (the information the rows hold on each tap, on each knot), res, v, wn, dof, pv."""
+    R, L, H, K = tv.R, tv.L, tv.H, len(tv.win)
+    cm = st["cb"].copy()
+    if K:
+        cm[:H] += np.mean(st["ds"], axis=0)
+    pw = np.abs(cm) ** 2 + st.get("pv", 0.0)               # each tap's power: its estimate plus what is still unknown of it
+    v = np.maximum(np.fft.ifft(np.fft.fft(xv, tv.N) * np.fft.fft(pw, tv.N))[:R].real, 0)
+    g = round(SC_GAP * SC_RS)                              # the control part still echoes on the first rows,
+    T = np.cumsum(pw[::-1])[::-1]                          # through the taps past the silence
+    i = np.arange(max(min(R, L - g), 0))
+    v[i] += T[i + g]
+    w = good / (st["N0"] + v)
+    wn = w / w.max()
+    tv.set_sym(xm)
+    J = np.maximum(np.fft.ifft(np.fft.fft(w, tv.N) * np.conj(np.fft.fft(np.abs(xm) ** 2, tv.N)))[:L].real, 0)
+    sc = 1 / w.max()
+    lb, ld = sc / st["sig2"], sc / (st["rho"] * st["sig2"][:H])
+    heads = heads and K > 0
+
+    def unpack(th):
+        return th[:L], ([th[L + k * H:L + (k + 1) * H] for k in range(K)] if heads else [])
+
+    def A(th):
+        cb, ds = unpack(th)
+        gb, gd = tv.taps_adj(wn * tv.rows(cb, ds), heads)
+        return np.concatenate([gb + lb * cb] + [g_ + ld * d for g_, d in zip(gd, ds)])
+
+    th0 = np.concatenate([st["cb"]] + (list(st["ds"]) if heads else []))
+    gb, gd = tv.taps_adj(wn * yy, heads)
+    a2 = np.r_[np.zeros(SC_PRE), np.abs(xm) ** 2, np.zeros(R)][:R]
+    Jk = [float(np.sum(w[ra:rb] * phi ** 2 * a2[ra:rb])) for (ra, rb, phi, s0, n, Nk) in tv.win]
+    inv_diag = None
+    if st["burst"]:
+        # Reuse the information and prior precision to scale each tap in the same normal equations.
+        diagonal = [sc * J + lb] + ([sc * j + ld for j in Jk] if heads else [])
+        inv_diag = 1 / np.concatenate(diagonal)
+        it = (it + 1) // 2
+    cb, ds = unpack(cg(A, np.concatenate([gb] + gd), th0, it=it, tol=1e-5, inv_diag=inv_diag))
+    st["cb"] = cb.copy()
+    if heads:
+        st["ds"] = [d.copy() for d in ds]
+    res = good * (yy - tv.rows(st["cb"], st["ds"] if K else []))
+    pe = float(np.sum(J * st["sig2"] / (1 + J * st["sig2"])))                 # the taps the rows really fit
+    if heads:
+        pe += sum(float(np.sum(j * st["rho"] * st["sig2"][:H] / (1 + j * st["rho"] * st["sig2"][:H]))) for j in Jk)
+    nw = float(np.sum(wn ** 2))
+    dof = nw / max(nw - pe, nw / 4)
+    sh = J * st["sig2"] / (1 + J * st["sig2"])             # what the prior lets a tap take of its echo
+    bias = np.maximum(np.fft.ifft(np.fft.fft(np.abs(xm) ** 2, tv.N) * np.fft.fft((1 - sh) ** 2 * st["sig2"], tv.N))[:R].real, 0)
+    N0 = float(np.sum(wn ** 2 * (np.abs(res) ** 2 - v - bias)) / nw) * dof
+    st.update(N0=max(N0, 0.3 * float(np.sum(wn ** 2 * np.abs(res) ** 2) / nw)), J=J, Jk=Jk, res=res, v=v, dof=dof,
+              pv=st["sig2"] / (1 + J * st["sig2"]), wn=wn)
+    return st
+
+
+def sc_pdp_init(st, lam, L1):
+    """v7.25: the room's power along the delay, sig2, from a first estimate under a flat prior (precision lam, L1 taps):
+    the taps' power, the prior's pull undone, less their error, smoothed over SC_PDP_SM taps; past the taps the first
+    block reaches, the decay seen so far carried on (the room's own reverberation time, between 0.1 and 1.5 s; 0.6 s
+    if too little of it shows)."""
+    cb, J, sm = st["cb"], st["J"], SC_PDP_SM
+    L = len(cb)
+    seen = (J * st["N0"] > 64) & (np.arange(L) < L1)       # at least 64 clean rows' worth, among the taps fitted
+    Js = np.maximum(J, 1e-30)
+    raw = np.where(seen, np.abs(cb) ** 2 * ((Js + lam) / Js) ** 2 - 1 / Js, 0.0)
+    s2 = np.maximum(sc_smooth(raw, sm), 0)
+    last = int(np.flatnonzero(seen)[-1]) if seen.any() else 0
+    P = float(np.sum(s2))
+    lo = SC_PRE + 200
+    slope = -13.8 / (0.6 * SC_RS)
+    if last - lo > 300:
+        l = np.arange(lo, last - sm)
+        ok = s2[l] > 1e-7 * P
+        if ok.sum() > 100:
+            s_ = np.polyfit(l[ok], np.log(s2[l][ok]), 1)[0]
+            slope = float(np.clip(s_, -13.8 / (0.1 * SC_RS), -13.8 / (1.5 * SC_RS)))
+    if last < L - 1 and last > 3 * sm:
+        base = float(np.mean(s2[max(last - 2 * sm, 0):max(last - sm, 1)]))
+        s2[last - sm:] = base * np.exp(slope * (np.arange(last - sm, L) - (last - 1.5 * sm)))
+    st["sig2"], st["rt60"] = np.maximum(s2, 1e-8 * P), -13.8 / slope / SC_RS
+    st["pv"] = st["sig2"] / (1 + J * st["sig2"]) * (np.arange(L) >= last - sm)
+    return st
+
+
+def sc_pdp_em(st):
+    """v7.25, after a round: sig2 again (each tap's power plus what is still unknown of it, smoothed), and rho, how
+    much the heads move between two blocks as a share of their power, by its evidence: a correction's tap, the prior's
+    pull undone, has variance rho sig2 + 1 / (its information)."""
+    s2, J, H, sm = st["sig2"], st["J"], len(st["ds"][0]) if st["ds"] else 0, SC_PDP_SM
+    P = float(np.sum(np.abs(st["cb"]) ** 2))
+    st["sig2"] = np.maximum(sc_smooth(np.abs(st["cb"]) ** 2 + s2 / (1 + J * s2), sm), 1e-8 * P)
+    if st["ds"]:
+        r0, s2h, dh, jk = st["rho"], s2[:H], [], []
+        for d, j in zip(st["ds"], st["Jk"]):
+            sk = j * r0 * s2h / (1 + j * r0 * s2h)
+            dh.append(np.where(sk > 0.05, np.abs(d) ** 2 / np.maximum(sk, 0.05) ** 2, np.nan))
+            jk.append(np.full(H, 1 / max(j, 1e-30)))
+        dh, jk, s2r = np.concatenate(dh), np.concatenate(jk), np.tile(s2h, len(st["ds"]))
+        ok = ~np.isnan(dh)
+        if ok.sum() >= 4:
+            rho = r0
+            for _ in range(12):
+                a = (s2r[ok] / (rho * s2r[ok] + jk[ok])) ** 2
+                rho = float(np.clip(np.sum(a * (dh[ok] - jk[ok]) / s2r[ok]) / np.sum(a), st["rho_min"], 1.0))
+            st["rho"] = rho
+    return st
+
+
+def sc_err_noise(st):
+    """v7.25: what the taps' errors add to the noise of a data row: every tap's remaining variance (a tap the training
+    does not reach keeps its prior power: the echo not learned yet), and the heads' between the blocks."""
+    s2, J, H = st["sig2"], st["J"], len(st["ds"][0]) if st["ds"] else 0
+    e = float(np.sum(s2 / (1 + J * s2)))
+    if st["ds"]:
+        e += float(np.mean([np.sum(st["rho"] * s2[:H] / (1 + j * st["rho"] * s2[:H])) for j in st["Jk"]]))
+    return e
+
+
+def sc_bend_noise(st):
+    """v7.25: what the straight blend between two knots misses, for each stretch between knots: a room that wanders
+    leaves between its knots 1/12 of its second difference's power."""
+    ds = st["ds"]
+    K = len(ds)
+    if K < 3:
+        return np.zeros(max(K - 1, 1))
+    d2 = [float(np.sum(np.abs(ds[k - 1] - 2 * ds[k] + ds[k + 1]) ** 2)) / 12 for k in range(1, K - 1)]
+    d2 = [d2[0]] + d2 + [d2[-1]]
+    return np.array([(d2[j] + d2[j + 1]) / 2 for j in range(K - 1)])
+
+
+def sc_whole(x, known, blocks, yy, good, erased, c0, N0b, omap, code, n0, nc, det="smap", effort="fast", nmax=None):
+    """v7.25: the part's rows yy (the time map, the sampling phase and the level of sc_receive's steps 1 to 3 applied;
+    good: 0 on the rows a gap smears or the recording does not hold) -> the message. x: the part's symbols, 0 at the
+    data; known: True at the training; blocks: the training blocks; erased: the symbols whose first arrival a gap
+    took; c0, N0b: the first block's room and noise from the choice of the sampling phase.
+    The room is c_l(i) = cb_l + sum_k phi_k(i) d_k,l: one room cb of SC_RELEARN_TAPS taps for the whole part and, at
+    the middle of each training block, a correction d_k of its first H taps (half the medium training's room: 256 on
+    the usual band), blended linearly between two blocks. One estimator (sc_est_round), before the first pass from the
+    training alone and after every pass with the decoder's soft symbols; one detector over all the data symbols of the
+    part, the training's echo removed, the room following time (SCWholeOp).
+    Before the first pass: a round without the heads on as many taps as the first block's rows carry, its first rows
+    left out; the prior sig2 from it (sc_pdp_init); two rounds with the heads, sig2 and rho learned again after each
+    (sc_pdp_em; rho at least SC_RHO[1] while the training alone speaks). The detector's noise: N0 plus what is still
+    unknown of the taps (sc_err_noise) plus the bend between two blocks (sc_bend_noise) plus the floor SC_FLOOR.
+    After a pass: one or two rounds on the soft symbols (rho at least SC_RHO[2]); each stretch between two blocks takes
+    its noise from what the fit leaves there, the rows weighted as in the fit, less the unsure symbols' echo."""
+    m = OFDM_BITS[omap]
+    ntot, dpos = len(x), np.flatnonzero(~known)
+    ns = len(dpos)
+    L2, H = SC_RELEARN_TAPS, SC_TAPS[SC_NC][0] // 2
+    kn0 = [(a + b) / 2 + SC_PRE for a, b in blocks]
+    tv = SCTV(ntot, L2, H, kn0)
+    R = tv.R
+    yy, good = yy[:R], good[:R]
+    Lp, P, n1 = len(c0), float(np.vdot(c0, c0).real), blocks[0][1]
+    L1 = int(min(L2, max(Lp, (n1 - Lp) / 2.5)))            # the first round: as many taps as the first block's rows carry
+    st = dict(burst=blocks[1][1] - blocks[1][0] == SC_TRAIN["burst"], cb=np.r_[c0, np.zeros(L2 - Lp, dtype=complex)], ds=[np.zeros(H, dtype=complex) for _ in tv.win],
+              sig2=np.where(np.arange(L2) < L1, P / 64, 1e-9 * P), rho=SC_RHO[0], N0=N0b, rho_min=SC_RHO[1])
+    xk = np.where(known, x, 0).astype(complex)
+    g1 = good.copy()
+    g1[:Lp] = 0                                            # ... its first rows left out (what came before still echoes)
+    sc_est_round(tv, yy, g1, xk, (~known).astype(float), st, it=60, heads=False)
+    sc_pdp_init(st, 64 / P, L1)
+    for _ in range(2):
+        sc_est_round(tv, yy, good, xk, (~known).astype(float), st, it=40)
+        sc_pdp_em(st)
+    room = lambda k: np.r_[st["cb"][:H] + st["ds"][k], st["cb"][H:]] if st["ds"] else st["cb"]
+    pwr = lambda c: float(np.vdot(c, c).real)
+    change = [float(10 * np.log10(max(pwr(st["ds"][k] - st["ds"][k - 1]), 1e-12 * pwr(room(k - 1))) / pwr(room(k - 1))))
+              for k in range(1, len(st["ds"]))]
+    w2, snrs = st["wn"] ** 2, []                           # each training block: its room against what the fit leaves on its rows
+    for k, (b0, b1) in enumerate(blocks):
+        a, b = b0, min(b1 + H, R)
+        sw = float(np.sum(w2[a:b]))
+        if sw <= 0:
+            snrs.append(snrs[-1] if snrs else 0.0)
+            continue
+        e2 = float(np.sum(w2[a:b] * np.abs(st["res"][a:b]) ** 2)) / sw
+        snrs.append(float(10 * np.log10(pwr(room(k)) / (max(e2 - float(np.sum(w2[a:b] * st["v"][a:b])) / sw, 0.3 * e2) * st["dof"]))))
+    Pc = pwr(st["cb"])
+    floor = 0.0 if SC_FLOOR is None else 10 ** (SC_FLOOR / 10) * Pc
+    N0d = st["N0"] + sc_err_noise(st)
+    drow0, drow1 = int(dpos[0]), int(dpos[-1]) + L2
+
+    def spec():
+        nf = max(4096, nfft(L2))
+        if not st["ds"]:
+            return np.abs(np.fft.fft(st["cb"], nf)) ** 2
+        return np.mean([np.abs(np.fft.fft(room(k), nf)) ** 2 for k in range(len(st["ds"]))], axis=0)
+
+    def detector(Nrow):
+        """obs and op for the data symbols: the training's rows removed, each row scaled to the noise Nref."""
+        tv.set_taps(st["cb"], st["ds"])
+        Nr = Nrow + floor
+        Nref = 1 / float(np.mean(1 / Nr[drow0:drow1]))
+        wr = good * np.sqrt(Nref / Nr)
+        return wr * (yy - tv.fwd(xk)), SCWholeOp(tv, dpos, wr, spec()), Nref
+
+    eq = lambda sp, N: float(10 * np.log10(max(1 / np.mean(1 / (1 + sp / N)) - 1, 1e-6)))
+    Nrow, bn = np.full(R, N0d), sc_bend_noise(st)
+    for j, (a, b) in enumerate(zip(kn0[:-1], kn0[1:])):
+        Nrow[int(a):int(b)] += bn[j]
+    obs, op, Nref = detector(Nrow)
+    snr_eq = eq(op.spectrum(), Nref)
+    room_bend = eq(op.spectrum(), N0d + floor) - snr_eq
+    fits, fit_best = sc_fits(snr_eq)
+    info = dict(taps=L2, head=H, knots=len(kn0), rho=st["rho"], rt60=st.get("rt60"), snr_first=float(10 * np.log10(Pc / Nref)),
+                bend_db=float(10 * np.log10(max(float(np.mean(bn)), 1e-12 * Pc) / Pc)))
+
+    def refit(sm_, sv_, first_time):
+        """The room again, the soft symbols (means sm_, variances sv_) as training; then the detector on it."""
+        xm, xv = xk.copy(), np.zeros(ntot)
+        xm[dpos], xv[dpos] = sm_, sv_
+        st["rho_min"] = SC_RHO[2]                          # the soft symbols can tell a still room; the training alone cannot
+        for _ in range(2 if first_time else 1):
+            sc_est_round(tv, yy, good, xm, xv, st, it=40 if first_time else 25)
+            sc_pdp_em(st)
+        res, v, w2 = st["res"], st["v"], st["wn"] ** 2      # the rows weighed as in the fit: the surest count most
+        Nrow = np.full(R, st["N0"])
+        edges = [0] + [int(k) for k in kn0[1:-1]] + [R]
+        for a, b in zip(edges[:-1], edges[1:]):
+            sw = float(np.sum(w2[a:b]))
+            if sw > 100 * float(np.max(w2)):
+                e2 = float(np.sum(w2[a:b] * np.abs(res[a:b]) ** 2)) / sw
+                Nrow[a:b] = max(e2 - float(np.sum(w2[a:b] * v[a:b])) / sw, 0.3 * e2) * st["dof"]
+        return detector(Nrow)
+
+    steps, npass = SC_EFFORT[effort]
+    nmax = npass + SC_RELEARN_PASSES if nmax is None else nmax
+    flip = np.where(prbs(ns * m) == 1, -1.0, 1.0)
+    er = np.repeat(erased[dpos], m)
+    lprior, xs, first, hist, relearn = np.zeros(ns * m), None, None, [], None
+    for it in range(nmax):
+        if det == "lmmse":
+            le = sc_sic(obs, op, Nref, omap, lprior)
+        else:
+            if xs is None:
+                xs = sc_lmmse(obs, op, Nref)[0]
+            le, xs = sc_smap(obs, op, Nref, omap, lprior, xs, steps[0] if it == 0 else steps[1])
+        le[er] = 0.0
+        lin_ = (flip * le)[:nc]
+        if first is None:
+            first = lin_ > 0
+        bits, app, dec = fec_siso(code, lin_, n0)
+        cw = encode_fec(code, bits)
+        hist.append(int(np.sum((dec > 0) != (cw > 0))))    # coded bits that disagree with the decided message
+        if hist[-1] == 0 or it + 1 == nmax:
+            break
+        lprior = flip * np.r_[np.clip(app - lin_, -20, 20), np.zeros(ns * m - nc)]
+        sm_, sv_ = sc_soft(flip * np.r_[np.clip(app, -30, 30), np.full(ns * m - nc, -30.0)], omap)
+        obs, op, Nref = refit(sm_, sv_, it == 0)
+        xs = None
+        relearn = dict(taps=L2, snr=float(10 * np.log10(pwr(st["cb"]) / Nref)), own=0, after=1)
+    if relearn is not None:
+        relearn["passes"] = len(hist) - 1
+    info.update(rho_end=st["rho"])
+    return dict(bits=bits, passes=len(hist), codeword=bool(hist[-1] == 0), chan_errors=int(np.sum(first != (cw > 0))),
+                snr=float(np.median(snrs)), snrs=snrs, change=change, taps=L2, hist=hist, relearn=relearn, tail=None,
+                snr_eq=snr_eq, room_bend=room_bend, fits=fits, fit_best=fit_best, whole=info)
+
+
+def sc_receive(y, fs, t0, omap, code, n0, nc, det="smap", verbose=False, nt=SC_NC, effort="fast", est="whole", swap=None, quick=False):
     """The single-carrier part of a frame whose control part ends near sample t0 of the recording y.
     1. Timing: the first strong arrival of the first training block (its correlation with the waveform sent): the
        earliest peak with at least half the strongest's, up to 15 ms before it (a later echo can be the strongest).
+       v7.23: up to as far before it as the first block's room holds, the strongest SC_T0_KEEP taps inside its end
+       (sc_t0_back: 40 ms with medium or long training on the usual band, 15 ms with short training).
     2. Time scale: the clean stretch of each block's TC (rows that see no data) is the same waveform each time; the
        delay of each against the first (the peak of their band-limited cross-correlation, to 1/1000 of a sample)
        gives the time map, linear between blocks: clock offset, a moving phone. The part is read on that map.
+       v7.24: band-limited to the frame's band (_env_xcorr), so that a rumble below it does not line up with itself.
        v7.17 (SC_STEADY): with more than 2 blocks, the map is instead the straight line that best fits the delays, a
        steady clock; what departs from it stays in the blocks' rooms (4.), which the blend of two blocks follows.
        v5.1: the delay is also searched SC_GAP_MAX samples farther; a block that agrees clearly better there marks
@@ -3357,10 +4057,21 @@ def sc_receive(y, fs, t0, omap, code, n0, nc, det="smap", verbose=False, nt=SC_N
        most of the data, and the room they give lets the next pass see the echo the training blocks cannot reach.
        v7.20 (SC_TAIL_LAZY): first one pass without the long echo and without the room learned again (quick=True);
        only if it fails is the frame decoded as above. The long echo takes most of the time of a frame that decodes in
-       one pass, and such frames (close by) seldom need it."""
+       one pass, and such frames (close by) seldom need it.
+    7. v7.25 (est 'whole', the default): steps 4 to 6 are replaced by sc_whole. One room of SC_RELEARN_TAPS taps for
+       the whole part and, at each training block, a correction of its first taps; a weighted least squares with a
+       prior on every tap (the room's power along the delay, learned from the frame) fits both, from the training
+       before the first pass and from the decoder's soft symbols after every pass; one detector over all the data
+       symbols of the part, with the echo not learned yet and the room's bend between two blocks counted as noise.
+       Steps 1 to 3 are unchanged: the rows a gap smears weigh nothing in the fit and in the detector, and the other
+       size or place of the least sure gap is still tried when the frame fails. est 'ls' or 'mmse': v7.24's receiver,
+       steps 4 to 6 as above."""
     import time as _time
     t_start = _time.time()
-    if SC_TAIL and SC_TAIL_LAZY and not quick and swap is None:
+    burst = nt == SC_TRAIN["burst"]
+    if burst:
+        est = "whole"   # echoes can cross a burst into the next segment
+    if SC_TAIL and SC_TAIL_LAZY and not quick and swap is None and est != "whole":
         o1 = sc_receive(y, fs, t0, omap, code, n0, nc, det, False, nt, effort, est, None, True)
         if o1["codeword"]:
             if verbose:
@@ -3383,15 +4094,15 @@ def sc_receive(y, fs, t0, omap, code, n0, nc, det="smap", verbose=False, nt=SC_N
     lo = g0 - 0.03 * fs
     nz = len(pa) + round(0.09 * SC_FS)
     env = _env_xcorr(sc_read(y, lo + np.arange(nz) * rho), pa)
-    T0 = lo + _peak(env, sc_first_arrival(env)) * rho
+    T0 = lo + _peak(env, sc_first_arrival(env, sc_t0_back(L))) * rho   # v7.23: as far back as the room holds
     # v5.1: a jump inside the first block (its TC is every later block's reference): the arrival of the block's part
     # before the prediction error's peak against that of the part after (the envelopes of their correlations with
     # what was sent, cross-correlated; the room cancels)
     gaps0, unsure = [], []                                 # unsure: (how unsure, (gap, "size" or "place")) for the second try
-    ub = SC_SPS * (SC_NA + nt) + 2 * SC_DLY - SC_GAP_EDGE
+    ub = SC_SPS * blocks[0][1] + 2 * SC_DLY - SC_GAP_EDGE
     if ub > SC_SPS * L:
         tg = sc_click(y, T0 + rho * SC_SPS * L, T0 + rho * ub)[0]
-        raw, Tb = sc_split(y, rho, T0, pa, int((tg - T0) / rho))
+        raw, Tb = sc_split(y, rho, T0, pa, int((tg - T0) / rho), sc_t0_back(L))
         if abs(raw) > SC_GAP_MIN:
             T0 = Tb                                            # the arrival of the part before it
             sz = round(raw)
@@ -3401,8 +4112,8 @@ def sc_receive(y, fs, t0, omap, code, n0, nc, det="smap", verbose=False, nt=SC_N
             gaps0.append(((tg - T0) / rho, sz / rho))
     J0 = lambda n: sum(sz * (np.asarray(n, dtype=float) >= ng) for ng, sz in gaps0)
     # 2. the time map T(n) = T0 + rho (n + D(n)), D through the blocks' delays
-    starts = [SC_NA] + [b for b, _ in blocks[1:]]           # where each TC starts (symbols)
-    w0 = SC_DLY * 2 + P5 * (L - SC_PRE)                    # clean stretch of a TC, in samples after its start
+    starts = [len(ta)] + [b for b, _ in blocks[1:]]           # where each TC starts (symbols)
+    w0 = SC_DLY * 2 + P5 * (nt // 4 if burst else L - SC_PRE)  # clock window of a TC, in samples after its start
     w1 = P5 * (nt - SC_PRE)
     win = lambda k: P5 * starts[k] + np.arange(w0, w1)
     f = np.fft.rfftfreq(nfft(w1 - w0), 1 / SC_FS)
@@ -3412,6 +4123,14 @@ def sc_receive(y, fs, t0, omap, code, n0, nc, det="smap", verbose=False, nt=SC_N
     def fine(k, at):                                       # sub-sample delay of block k near at, and the coherence
         Wk = sc_read(y, T0 + rho * (win(k) + at))
         X = np.fft.rfft(Wk, nfft(w1 - w0))[band] * F0
+        if burst:
+            # The envelope has selected the carrier cycle. Trust its phase only when coherent.
+            weight = np.abs(X)
+            energy = max(float(weight.sum()), 1e-30)
+            coherence = abs(X.sum()) / energy
+            omega = 2 * np.pi * np.dot(weight, f[band]) / (energy * SC_FS)
+            residual = -np.angle(X.sum()) / max(omega, 1e-12)
+            return (residual if coherence >= 0.6 and abs(residual) <= SC_FS / FS_TX else 0.0), coherence
         ph = lambda d: abs(np.sum(X * np.exp(2j * np.pi * f[band] * d / SC_FS)))
         u = SC_FS // FS_TX                                 # v7.4: as much time on the wide band's grid
         grid = np.linspace(-1, 1, 201) * u
@@ -3474,7 +4193,7 @@ def sc_receive(y, fs, t0, omap, code, n0, nc, det="smap", verbose=False, nt=SC_N
     lo, hi = tb + rho * w0, tb + rho * (P5 * nt + 2 * SC_DLY - SC_GAP_EDGE)
     if len(mk) > 1 and hi > lo and len(mk) - 1 not in ks:
         tg = sc_click(y, lo, hi)[0]
-        raw, _ = sc_split(y, rho, tb, sc_passband(tc), int((tg - tb) / rho))
+        raw, _ = sc_split(y, rho, tb, sc_passband(tc), int((tg - tb) / rho), min_gain=1.04 if burst else 1.0)
         if abs(raw) > SC_GAP_MIN:
             sz = round(raw)
             if swap == (len(gaps), "size"):
@@ -3514,7 +4233,7 @@ def sc_receive(y, fs, t0, omap, code, n0, nc, det="smap", verbose=False, nt=SC_N
     nr_ = P5 * (np.arange(nrows) - SC_PRE) + SC_DLY
     for ng, sz in gaps:
         good[(nr_ > ng - SC_GAP_SPAN - P5) & (nr_ < ng + max(0.0, -sz) + SC_GAP_SPAN + P5)] = 0
-    nA = SC_NA + nt
+    nA = blocks[0][1]
     mask0 = np.zeros(nA + L - 1)
     mask0[L:nA] = 1
     mask0 *= good[:nA + L - 1]
@@ -3545,6 +4264,23 @@ def sc_receive(y, fs, t0, omap, code, n0, nc, det="smap", verbose=False, nt=SC_N
     if est == "mmse":
         L = max(SC_TAPS[nt])
         c0, N0b, N0 = sc_mmse_first(x[:nA], yy[:nA + L - 1], nA, L)
+    if est == "whole":                                     # v7.25 (7.): one room for the whole part, one detector
+        Lw = SC_RELEARN_TAPS
+        ins = tpos < len(y) - 8                            # the rows the recording holds
+        gw = good[:ntot + Lw - 1] * ins[np.minimum(2 * SC_DLY + phase + P5 * np.arange(ntot + Lw - 1), len(ins) - 1)]
+        out = sc_whole(x, known, blocks, yy, gw, good[SC_PRE:SC_PRE + ntot] == 0, c0, N0b, omap, code, n0, nc, det, effort,
+                       1 if quick else None)
+        out.update(ppm=ppm, bend=bend, phase=phase, train=nt, effort=effort, est=est, nseg=len(segs), T0=T0,
+                   gaps=[(ng / SC_FS, sz) for ng, sz in gaps],
+                   erased=int(sum(np.sum(good[SC_PRE + a:SC_PRE + b] == 0) for a, b in segs)), swap=swap,
+                   sec=_time.time() - t_start, det=det, quick=None)
+        if gaps and not out["codeword"] and swap is None and not quick:   # v5.1: the other size, or the runner-up place
+            o2 = sc_receive(y, fs, t0, omap, code, n0, nc, det, False, nt, effort, est, swap=max(unsure)[1])
+            if o2["codeword"]:
+                out = dict(o2, sec=_time.time() - t_start)
+        if verbose:
+            print(out)
+        return out
     # 4. the room at each block
     chs, tk, change = [c0], [(L + nA) / 2], []
     for k, (b0, b1) in enumerate(blocks[1:], 1):
@@ -3701,6 +4437,9 @@ def sc_desc(omap, nt=SC_NC, wide=False):
     beta = SC_PULSES[wide][0]                    # v7.19: the band's roll-off
     train, taps, d = (SC_SIZES[wide][k] for k in (2, 4, 5))
     name = [k for k, v in train.items() if v == nt][0]
+    if name == "burst":
+        return (f"single carrier, {OFDM_NAMES[omap]}, {train['long']} opening pilot symbols, then {nt} every "
+                f"{d / rs:.1f} s of data, {sc_rate(omap, nt, wide):.0f} bit/s before the code (v7.26)")
     return (f"single carrier at {fc / 1000:g} kHz, {rs:.0f} symbols/s (roll-off {beta:.2f}, {fc - rs * (1 + beta) / 2:.0f} to "
             f"{fc + rs * (1 + beta) / 2:.0f} Hz), {OFDM_NAMES[omap]}, {name} training ({nt} symbols, rooms up to "
             f"{max(taps[nt]) - SC_PRE} taps after the first strong arrival, {(max(taps[nt]) - SC_PRE) / rs * 1000:.0f} ms) every "
@@ -3873,13 +4612,16 @@ def parse_header(hb):
             sc, tones = True, TONE_SETS.index("hop")
         else:
             return None
-    if mi and not (ofdm or sc):                  # a mapping mask on anything but OFDM or the single carrier
+    crs = mi == 1 and not fast and not (ofdm or sc) and typ < 2 and c == 2   # v7.28: Reed-Solomon, then the convolutional code
+    if mi and not (ofdm or sc) and not crs:      # any other mapping mask on anything but OFDM or the single carrier
         return None
     wide = sc and typ == 2                       # v7.4: the wide band, read as type 3
     codes = TYPE3_CODES if typ == 3 or wide else CODES    # v7: type 3, an LDPC code (v7.3: or a polar code)
     code = codes[c] if c < len(codes) else None
     if typ < 2 and (c == 7 or sc and c == 2):    # v7.6: LDPC 5/6, type 0 or 1 with the code 7 (the single carrier's wide band: 2)
         code, wide = LDPC56, sc and c == 2
+    if crs:
+        code = "convrs"
     if fast and ofdm:                            # v7.21: wide OFDM (the fast wide band's masks on OFDM's rate fields)
         ofdm = OFDM_WMODES[OFDM_MODES.index(ofdm)]
         if code not in WIDE_CODES:
@@ -3899,8 +4641,6 @@ def parse_header(hb):
     if sc:                                       # v5: the training length in the top bits of a and b
         sc_set_band(wide)                        # v7.4: in symbols of the frame's band
         T, a, b = 2 * (a >> 10) + (b >> 10), a & 1023, b & 1023
-        if T == 3:
-            return None
         nt = [k for k, v in SC_TCODE.items() if v == T][0]
     if typ == 3 or typ == 2 and wide:            # v7: a text if b = 0, else an image
         typ = 0 if b == 0 else 1
@@ -3947,11 +4687,11 @@ def frame_what(res):
     return f"{res['w']}x{res['h']} image"
 
 
-def decode(y, fs, verbose=True, soft="cal", det="smap", effort="fast", est="ls"):
+def decode(y, fs, verbose=True, soft="cal", det="smap", effort="fast", est="whole"):
     """Find and decode every frame in the recording y; no settings needed. Returns a list of dicts.
     soft: 'cal' (LLR calibrated on the postamble) or 'ratio' (ln(E1/E0)). det: the single carrier's detector,
     'smap' or 'lmmse'; effort: its steps and passes, 'fast' or 'full' (SC_EFFORT); est: its estimate of the room,
-    'ls' or 'mmse' (SC_EST)."""
+    'whole' (v7.25), 'ls' or 'mmse' (SC_EST)."""
     y = np.asarray(y, dtype=float)
     y = y - y.mean()
     Lr = fs / CTRL["rate"]
@@ -4023,7 +4763,7 @@ def decode(y, fs, verbose=True, soft="cal", det="smap", effort="fast", est="ls")
             noise = y[max(0, round(p1 - 1.1 * fs)):max(0, round(p1 - 0.15 * fs))]   # before the warm-up
             room = analyse_sounding(y, fs, p1 + (n_p + NH) * Lr * rho, fs / FS_TX * rho, hdr["order"], hdr["periods"],
                                     noise if len(noise) >= 4096 else None)
-            res = dict(hdr, pre=n_p, hop=hop, t=p1 / fs, ppm=(rho * (1 + room["drift"] / N) - 1) * 1e6 if found or hdr["periods"] >= 2 else None,
+            res = dict(hdr, pre=n_p, hop=hop, t=p1 / fs, ppm=(rho * (1 + room["drift"] / N) - 1) * 1e6 if found or room["aligned"] else None,
                        room=room, corr=score, p1=p1, p2=p2)
             frames.append(res)
             if verbose:
@@ -4040,6 +4780,7 @@ def decode(y, fs, verbose=True, soft="cal", det="smap", effort="fast", est="ls")
             bits = o["bits"]
             res = dict(hdr, pre=n_p, hop=hop, bits=bits, chan_errors=o["chan_errors"], rs_fails=None, t=p1 / fs,
                        ppm=o["ppm"], sc_rx=o, corr=score, p1=p1)
+            res["band_advice"] = sc_band_advice(y, fs, p1, o["T0"], t0 + dur, hdr["wide"], hdr["train"], o.get("snr_eq"))   # v7.27
             res.update(message(hdr, bits))
             frames.append(res)
             if verbose:
@@ -4048,8 +4789,9 @@ def decode(y, fs, verbose=True, soft="cal", det="smap", effort="fast", est="ls")
                       f"code {hdr['code']} corrected {o['chan_errors']} of {hdr['nc']} channel bits")
                 print(f"  from the header: {sc_desc(hdr['map'], hdr['train'], hdr['wide'])}, {hdr['ns']} data symbols in {o['nseg']} segment{'s' if o['nseg'] > 1 else ''}, {ctl}")
                 ch = ", ".join(f"{c:.0f}" for c in o["change"])
-                print(f"  SNR {o['snr']:.1f} dB, the median of the training blocks ({' / '.join(f'{v:.1f}' for v in o['snrs'])} dB: each block's room, {o['taps']} taps, against what it leaves"
-                      f"{', MMSE' if est == 'mmse' else ''}), "
+                print(f"  SNR {o['snr']:.1f} dB, the median of the training blocks ({' / '.join(f'{v:.1f}' for v in o['snrs'])} dB: "
+                      + (f"the room there, {o['taps']} taps, against what the whole part's fit leaves on the block's rows" if o.get("whole")
+                         else f"each block's room, {o['taps']} taps, against what it leaves{', MMSE' if est == 'mmse' else ''}") + "), "
                       f"room change at each later block {ch} dB, sampling phase {o['phase']}")
                 if o.get("quick") == "decoded":
                     print("  long echo (v7.13) not learned: the first pass decoded without it (v7.20)")
@@ -4062,16 +4804,31 @@ def decode(y, fs, verbose=True, soft="cal", det="smap", effort="fast", est="ls")
                       + ("; measured without the long echo, which this frame did not need: with it, it can be higher and faster "
                          "modes fit, v7.20" if o.get("quick") == "decoded" else "")
                       + (f"; the room's bend between training blocks costs {o['room_bend']:.1f} dB, v7.17" if o["room_bend"] >= 0.05 else "")
-                      + f"); with {SC_SPARE:g} dB to spare it fits "
-                      + (", ".join(f"{mp.upper()} LDPC {r}" for mp, r in o["fits"]) + f", fastest {fb[0].upper()} LDPC {fb[1]}" if fb else "no mode"))
+                      + ("); mode thresholds for burst pilots are still uncalibrated" if hdr["train"] == SC_TRAIN["burst"] else
+                         f"); with {SC_SPARE:g} dB to spare it fits " +
+                         (", ".join(f"{mp.upper()} LDPC {r}" for mp, r in o["fits"]) + f", fastest {fb[0].upper()} LDPC {fb[1]}" if fb else "no mode")))
+                ba = res["band_advice"]
+                if ba:                                        # v7.27
+                    kHz = {"usual": "3.2-16 kHz", "wide": "2.3-20.5 kHz", "fast": "2.3-20.5 kHz, roll-off 1/7"}
+                    print("  band advice (v7.27), each band at the same loudness, predicted from this frame's spectrum: "
+                          + "; ".join(f"{b} ({kHz[b]}{', this frame' if b == ba['own'] else ''}) {ba['snr'][b]:.1f} dB, "
+                                      + (f"{ba['mode'][b][0].upper()} LDPC {ba['mode'][b][1]}, {ba['kbps'][b]:.0f} kbit/s" if ba['mode'][b] else "no mode")
+                                      for b in ba["snr"])
+                          + (f"; the {ba['best']} band would carry the most" if ba["best"] else "; no band fits a mode")
+                          + (" (mode thresholds for burst pilots are still uncalibrated)" if hdr["train"] == SC_TRAIN["burst"] else ""))
                 print(f"  {'SMAP' if det == 'smap' else 'linear MMSE'} ({effort}) and the {'LDPC' if hdr['code'] in LDPC_R else 'polar' if hdr['code'] in POLAR_R else 'turbo'} decoder: {o['passes']} pass{'es' if o['passes'] > 1 else ''}, "
                       f"{'a codeword' if o['codeword'] else 'not a codeword (some bits are wrong)'}, {o['sec']:.1f} s"
                       + (" (after a first pass without the long echo, v7.20)" if o.get("quick") == "failed" else "")
                       + (f"; the clock wanders by {o['bend']:.1f} samples (samples lost or repeated?)" if o["bend"] > 1 else ""))
+                if o.get("whole"):
+                    wh = o["whole"]
+                    print(f"  v7.25: one room of {wh['taps']} taps for the whole part, its first {wh['head']} taps following time "
+                          f"at the {wh['knots']} training blocks (they move by {10 * math.log10(wh['rho']):.0f} dB under their power "
+                          f"from one block to the next; the room's reverberation time about {wh['rt60']:.2f} s)")
                 if o.get("relearn"):
                     r2 = o["relearn"]
                     own = f", {r2['own']} of the {o['nseg']} data segments with their own correction" if r2.get("own") else ""
-                    hd = "second try (v7.2" if r2.get("after", SC_EFFORT[effort][1]) >= SC_EFFORT[effort][1] else f"after pass {r2['after']} and each later one (v7.18"
+                    hd = "second try (v7.2" if r2.get("after", SC_EFFORT[effort][1]) >= SC_EFFORT[effort][1] else f"after pass {r2['after']} and each later one ({'v7.25' if o.get('whole') else 'v7.18'}"
                     print(f"  {hd}{', v7.8' if r2.get('own') else ''}): the room learned again from the frame, {r2['taps']} taps{own} (SNR {r2['snr']:.1f} dB), "
                           f"{r2['passes']} more pass{'es' if r2['passes'] > 1 else ''}: {'a codeword' if o['codeword'] else 'still not a codeword'}")
                 for tg, sz in o["gaps"]:
@@ -4167,7 +4924,11 @@ def decode(y, fs, verbose=True, soft="cal", det="smap", effort="fast", est="ls")
         # the postamble is at the message's tones and rate; without it, the message itself calibrates the soft output
         cal = calibrate(pE, S) if found else calibrate_blind(mE)
         g = 1.0 if soft == "ratio" else level_track(cal, pE if found else mE, mE)
-        llr = soft_llr(soft, cal, mE, g).ravel()[:nc]
+        here = None if soft == "ratio" else tone_presence(mE, cal, hdr["baud"])   # v7.28: is the signal there?
+        llr = soft_llr(soft, cal, mE, g)
+        if here is not None:
+            llr = llr * here[:, None]
+        llr = llr.ravel()[:nc]
         key = prbs(nc)
         bits, rs_fails = decode_fec(hdr["code"], n0, np.where(key == 1, -llr, llr), 4 if soft == "ratio" else np.inf)
         sent = encode_fec(hdr["code"], bits) ^ key            # re-encoded decision
@@ -4175,7 +4936,8 @@ def decode(y, fs, verbose=True, soft="cal", det="smap", effort="fast", est="ls")
         res = dict(hdr, pre=n_p, hop=hop, bits=bits, llr=llr, chan_errors=chan_errors, rs_fails=rs_fails, cal=cal, t=p1 / fs,
                    ppm=(rho - 1) * 1e6 if found else None, spread=spread,
                    pilot_errors=post_errors(pE, S) if found else None,
-                   corr=score, p1=p1, p2=p2, timing=(int(shift[0]), int(shift[-1])) if shift.any() else None)
+                   corr=score, p1=p1, p2=p2, timing=(int(shift[0]), int(shift[-1])) if shift.any() else None,
+                   gap=0.0 if here is None else float(np.sum(here < 0.5)) / hdr["baud"])
         res.update(message(hdr, bits))
         frames.append(res)
         if verbose:
@@ -4197,6 +4959,8 @@ def decode(y, fs, verbose=True, soft="cal", det="smap", effort="fast", est="ls")
                       f"{'low' if M == 2 else 'lowest'} tone, soft output {soft}")
             if "alpha" in cal[-1]:
                 print(f"  calibrated LLR scaled by {cal[-1]['alpha']:.2f} (fitted on the postamble)")
+            if res["gap"] > 0.02:
+                print(f"  signal missing for {res['gap']:.2f} s of the message: no tone stood out there, those symbols were left to the code (v7.28)")
             if res["timing"]:
                 print(f"  symbol timing fine-tuned on the message: {res['timing'][0]:+d} -> {res['timing'][1]:+d} samples (start -> end)")
         start = round(p1 + Delta + n_p * Ld)
@@ -4251,25 +5015,46 @@ def analyse_sounding(y, fs, first, step, order, periods, noise=None):
     lpN = np.zeros(N)
     lpN[u % N] = lp / lp.sum()
     LP = np.fft.fft(lpN)
+    # v7.29: the high-pass (SOUND_HP), circular, on every response: the per-period ones (clock, glitches) and the average
+    uh = np.arange(-SOUND_HP_K, SOUND_HP_K + 1)
+    fh = SOUND_HP / FS_TX
+    lh = 2 * fh * np.sinc(2 * fh * uh) * (0.42 + 0.5 * np.cos(np.pi * uh / SOUND_HP_K) + 0.08 * np.cos(2 * np.pi * uh / SOUND_HP_K))
+    hpN = np.zeros(N)
+    hpN[uh % N] = -lh / lh.sum()
+    hpN[0] += 1
+    HP = np.fft.fft(hpN)
     period = lambda j, st, o=0.0: _lanczos_at(y, first + (j * N + np.arange(N) + o) * st)
-    ir = lambda r, filt=False: (np.real(np.fft.ifft(np.fft.fft(r) * S * (LP if filt else 1))) + r.sum()) / (N + 1)
+    ir = lambda r, filt=False: np.real(np.fft.ifft(np.fft.fft(r) * S * HP * (LP if filt else 1))) / (N + 1)   # sum r drops out (no DC)
 
     def peak(h):
         m = int(np.argmax(np.abs(h)))
         a, b, c = np.abs(h[(m - 1) % N]), np.abs(h[m]), np.abs(h[(m + 1) % N])
         den = a - 2 * b + c
         return m + (0.5 * (a - c) / den if den else 0)
-    # the direct-path peak of each period: its drift from one period to the next measures the residual clock offset;
-    # a jump (samples lost or repeated by the audio system) is absorbed by realigning each period on its own peak
-    drift, glitch, use, off = 0.0, False, list(range(1, periods + 1)), np.zeros(periods + 1)
+    # the position of each period's response: its drift from one period to the next measures the residual clock offset;
+    # a jump (samples lost or repeated by the audio system) is absorbed by realigning each period on its own position.
+    # v7.29: the position is the shift against the first period, the peak of the cross-correlation of their whole responses,
+    # no longer the strongest arrival: far from the speaker the direct sound and the first reflections are about as strong,
+    # and the strongest of them changed from one period to the next, which looked like samples lost (7 December 2026)
+    drift, glitch, use, off, agree = 0.0, False, list(range(1, periods + 1)), np.zeros(periods + 1), 0.0
     if periods >= 2:
-        pk = np.array([peak(ir(period(j, step))) for j in range(1, periods + 1)])
+        h1 = ir(period(1, step))
+        H1 = np.conj(np.fft.fft(h1))
+        pk, cc = np.zeros(periods), np.zeros(periods)
+        for j in range(1, periods + 1):
+            hj = h1 if j == 1 else ir(period(j, step))
+            c = np.real(np.fft.ifft(np.fft.fft(hj) * H1))
+            pk[j - 1], cc[j - 1] = peak(c), np.abs(c).max() / np.sqrt(np.sum(hj ** 2) * np.sum(h1 ** 2))
+        agree = float(np.median(cc[1:]))                   # v7.29: how much the periods' responses agree with the first one's
         pk = pk[0] + (pk - pk[0] + N / 2) % N - N / 2
         jj = np.arange(len(pk)) - (len(pk) - 1) / 2
         drift = float(np.sum(jj * (pk - pk.mean())) / np.sum(jj ** 2))      # chips per period
-        if abs(drift) > 50 or np.any(np.abs(pk - pk.mean() - jj * drift) > 1):
+        dmax = max(50, SOUND_DRIFT * N)
+        if agree < SOUND_AGREE:                            # mostly noise: the shifts are random, the periods are averaged as they come
+            drift = 0.0
+        elif abs(drift) > dmax or np.any(np.abs(pk - pk.mean() - jj * drift) > 1):
             glitch = True
-            dd = [v for v in np.diff(pk) if abs(v) <= 50]
+            dd = [v for v in np.diff(pk) if abs(v) <= dmax]
             drift = float(np.median(dd)) if len(dd) else 0.0
             off[1:] = pk - pk[0] - np.arange(periods) * drift
     st = step * (1 + drift / N)
@@ -4332,22 +5117,23 @@ def analyse_sounding(y, fs, first, step, order, periods, noise=None):
     tot = lambda a, b: cs[min(N, max(0, b))] - cs[min(N, max(0, a))]
     d25, d50 = round(0.0025 * FS_TX), round(0.05 * FS_TX)
     direct = tot(pre - d25, pre + d25)
-    late = max(1e-30, tot(pre + d25, iend) - floor * (iend - pre - d25) + comp)
-    drr = 10 * np.log10(direct / late)
-    c50 = 10 * np.log10(max(1e-30, tot(pre - d25, pre + d50) - floor * (d50 + d25))
-                        / max(1e-30, tot(pre + d50, iend) - floor * (iend - pre - d50) + comp))
+    heard = env[pre + d25 + W] >= SOUND_REV * floor and iend > pre + d25 + W   # v7.29: the reverberation starts 6 dB or more over the noise
+    late = tot(pre + d25, iend) - floor * (iend - pre - d25) + comp
+    drr = 10 * np.log10(direct / late) if heard and late > 0 else None   # None: not measurable
+    e50, l50 = tot(pre - d25, pre + d50) - floor * (d50 + d25), tot(pre + d50, iend) - floor * (iend - pre - d50) + comp
+    c50 = 10 * np.log10(e50 / l50) if heard and e50 > 0 and l50 > 0 else None
     v = np.maximum(0, e[pre - d25:iend] - floor)
     t = (np.arange(pre - d25, iend) - pre) / FS_TX
     m0, m1, m2 = v.sum(), (v * t).sum(), (v * t * t).sum()
     if rt and comp:                                            # moments of the exponential decay after iend
         ts, te = -10 / (rt["slope"] * np.log(10)) / FS_TX, (iend - pre) / FS_TX
         m0, m1, m2 = m0 + comp, m1 + comp * (te + ts), m2 + comp * (te * te + 2 * te * ts + 2 * ts * ts)
-    tau_rms = float(np.sqrt(max(0, m2 / m0 - (m1 / m0) ** 2)))
+    tau_rms = float(np.sqrt(max(0, m2 / m0 - (m1 / m0) ** 2))) if heard else None
     # frequency response of the whole chain, 1/6 octave
     nf = 1 << int(np.ceil(np.log2(iend + 1)))
     pw = np.abs(np.fft.rfft(h[:iend + 1], nf)) ** 2
     fmax = min(20000, 0.45 * fs)
-    grid = 100 * 2 ** (np.arange(int(np.log2(fmax / 100) * 24 + 1e-9) + 1) / 24)
+    grid = SOUND_F0 * 2 ** (np.arange(int(np.log2(fmax / SOUND_F0) * 24 + 1e-9) + 1) / 24)   # v7.29: from 1 kHz (was 100 Hz)
     H = _oct_smooth(pw, FS_TX / nf, grid, 6)
     H_db = 10 * np.log10(H / H.max() + 1e-30)
     snr = None                                                 # received sounding against the noise heard before the frame
@@ -4360,7 +5146,8 @@ def analyse_sounding(y, fs, first, step, order, periods, noise=None):
     at = lambda arr, f: None if arr is None or f > fmax else float(arr[np.argmin(np.abs(np.log(grid / f)))])
     tones = [dict(f=f, gain=at(H_db, f), snr=at(snr, f)) for f in (4000, 8000, 16000)]
     return dict(fs_ir=FS_TX, h=h, pre=pre, iend=iend, inr=inr, env=env, edc_db=edc_db, rt=rt, drr=drr, c50=c50,
-                tau_rms=tau_rms, grid=grid, H_db=H_db, snr=snr, tones=tones, drift=drift, glitch=glitch, used=len(use), N=N)
+                tau_rms=tau_rms, grid=grid, H_db=H_db, snr=snr, tones=tones, drift=drift, glitch=glitch, used=len(use), N=N,
+                agree=agree, aligned=periods >= 2 and agree >= SOUND_AGREE)
 
 
 # Es/N0 that a tone of amplitude 0.9 at 400 bit/s gets, relative to the sounding's SNR per Hz (MLS spread over 0 .. 24 kHz)
@@ -4376,7 +5163,9 @@ def print_room(res):
         print(f"  the audio skipped or repeated samples: periods realigned, {s['used']} of {res['periods']} used")
     rt = "not measurable (the decay is too short above the noise)" if s["rt"] is None else f"{s['rt']['rt60']:.2f} s ({s['rt']['method']})"
     print(f"  reverberation time RT60 {rt}, decay range {s['inr']:.0f} dB above the noise")
-    print(f"  direct-to-reverberant ratio {s['drr']:+.1f} dB, clarity C50 {s['c50']:+.1f} dB, rms delay spread {1000 * s['tau_rms']:.1f} ms")
+    db = lambda v: "not measurable" if v is None else f"{v:+.1f} dB"          # v7.29: None when the reverberation is under the noise
+    tau = "not measurable" if s["tau_rms"] is None else f"{1000 * s['tau_rms']:.1f} ms"
+    print(f"  direct-to-reverberant ratio {db(s['drr'])}, clarity C50 {db(s['c50'])}, rms delay spread {tau}")
     g = {t["f"]: t for t in s["tones"]}
     line = f"  gain of 8 vs 4 kHz {g[8000]['gain'] - g[4000]['gain']:+.1f} dB"
     if g[16000]["gain"] is not None:
@@ -4460,6 +5249,259 @@ def simulate(x, fs_x, h, fs_h, snr_db, ppm=0.0, fs_out=44100, seed=1, lead=1.0):
     return y + rng.standard_normal(len(y)) * np.sqrt(p / 10 ** (snr_db / 10))
 
 
+# ---------------------------------------------------------------- several microphones (v7.30)
+# Far from the speaker the echo, more than the noise, stops a frame: there the direct sound arrives 9 to 15 dB under the
+# reverberation. Two microphones a few centimetres apart hear the same direct sound, one slightly later than the other,
+# while the reverberation and the noise they hear are nearly independent above c / 2d (1.7 kHz at 10 cm): between two
+# points d apart a diffuse field's coherence is sin(kd) / kd, k = 2 pi f / c. Added in step with the direct sound, the
+# direct sound adds in amplitude (power x 4) and the echo and the noise in power (x 2): 3 dB more direct-to-reverberant
+# ratio and SNR with two microphones, 10 log10 M dB with M. The receiver reads the sum as it reads one microphone, then
+# each microphone alone, since the sum has notches of its own: in model rooms it lost a few fixed-tone frames that one
+# microphone decoded.
+def mic_spectra(y1, y2, fs):
+    """v7.30: the cross-spectrum of y1 and y2 summed over blocks of MIC_BLOCK samples (Hann window, half overlap), their
+    two power spectra, which frequencies lie in MIC_BAND, and the block length."""
+    n = min(len(y1), len(y2))
+    B = MIC_BLOCK
+    while B > 256 and B > n:
+        B //= 2
+    w = np.hanning(B)
+    band = np.fft.rfftfreq(B, 1.0 / fs)
+    band = (band >= MIC_BAND[0]) & (band <= min(MIC_BAND[1], 0.95 * fs / 2))
+    S, P1, P2 = np.zeros(len(band), dtype=complex), np.zeros(len(band)), np.zeros(len(band))
+    for s in (range(0, n - B + 1, B // 2) if n >= B else [0]):
+        a, b = np.zeros(B), np.zeros(B)
+        e = min(s + B, n)
+        a[:e - s], b[:e - s] = y1[s:e], y2[s:e]
+        A1, A2 = np.fft.rfft(a * w), np.fft.rfft(b * w)
+        S += A1 * np.conj(A2)
+        P1 += np.abs(A1) ** 2
+        P2 += np.abs(A2) ** 2
+    return S, P1, P2, band, B
+
+
+def mic_delays(y1, y2, fs, spacing=MIC_SPACING, n=MIC_TRIES):
+    """v7.30: by how many samples y2 lags y1 (negative: y2 hears the sound first). Their cross-spectrum (mic_spectra) is
+    whitened, only its phase kept at each frequency of MIC_BAND (GCC-PHAT), so that the room's colour does not widen the
+    peak. The peaks are looked for within +-(spacing / C_AIR + MIC_MARGIN), each refined by the parabola through it and
+    its two neighbours. Returns ([(delay, peak)] for the n highest peaks, highest first; p1, p2): a peak is 1 if the two
+    agree at every frequency of the band at that delay, near 0 if nothing is common to them; p1, p2 their powers in
+    the band."""
+    c, p1, p2 = mic_gcc(y1, y2, fs)
+    m = min(len(c) // 2 - 2, int(math.ceil((spacing / C_AIR + MIC_MARGIN) * fs)))
+    v = c[np.arange(m + 1, -m - 2, -1) % len(c)]              # v[i]: the correlation at delay i - m - 1 (lag m + 1 - i)
+    top = [i for i in range(1, 2 * m + 2) if v[i] >= v[i - 1] and v[i] >= v[i + 1]]
+    out = []
+    for i in sorted(top, key=lambda i: -v[i])[:n]:
+        a, b, e = v[i - 1], v[i], v[i + 1]
+        u = float(np.clip(0.5 * (a - e) / (a - 2 * b + e), -0.5, 0.5)) if a - 2 * b + e < 0 else 0.0
+        out.append((i - m - 1 + u, float(b)))
+    return out or [(0.0, 0.0)], p1, p2
+
+
+def mic_gcc(y1, y2, fs):
+    """v7.30: the GCC-PHAT of y1 and y2 (see mic_delays) as c[lag], lag -delay modulo its length, 1 where every frequency
+    of the band agrees; and their powers in the band."""
+    S, P1, P2, band, B = mic_spectra(y1, y2, fs)
+    c0 = np.fft.irfft(band.astype(float), B)[0]              # the peak if every frequency agreed
+    c = np.fft.irfft(np.where(band, S / (np.abs(S) + 1e-300), 0), B) / (c0 if c0 > 0 else 1.0)
+    return c, float(P1[band].sum()), float(P2[band].sum())
+
+
+def mic_at(c, d):
+    """v7.30: a correlation of mic_gcc at the delay d (samples, real), by linear interpolation."""
+    x = -d
+    i = int(math.floor(x))
+    return float((1 - (x - i)) * c[i % len(c)] + (x - i) * c[(i + 1) % len(c)])
+
+
+def mic_shift(y, d, K=32):
+    """v7.30: y delayed by d samples, d real (negative: moved earlier), zeros where nothing is known: a windowed sinc of
+    2K + 1 taps for the fraction of a sample, then whole samples."""
+    n, m = len(y), int(math.floor(d))
+    u = d - m
+    z = np.asarray(y, dtype=float)
+    if u > 1e-9:
+        k = np.arange(-K, K + 1)
+        z = np.convolve(z, np.sinc(k - u) * (0.5 + 0.5 * np.cos(np.pi * (k - u) / (K + 1))))[K:K + n]
+    out = np.zeros(n)
+    if abs(m) < n:
+        if m >= 0:
+            out[m:] = z[:n - m]
+        else:
+            out[:n + m] = z[-m:]
+    return out
+
+
+def frame_checked(res):
+    """v7.30: whether a frame's own code vouches for it: True (a codeword: every LDPC parity check or polar CRC holds,
+    Reed-Solomon corrected every block, a single-carrier frame's decisions form a codeword, a file's CRC-32 holds),
+    False, or None when its code cannot tell (convolutional, turbo outside the single carrier, no code, a sounding)."""
+    if res["type"] == "sound":
+        return None
+    if res["type"] == "jpeg":
+        return bool(res["crc_ok"])
+    if res.get("sc_rx") is not None:
+        return bool(res["sc_rx"]["codeword"])
+    code = res["code"]
+    if code in LDPC_R or code in POLAR_R:
+        llr = np.asarray(res["llr"], dtype=float)[:res["nc"]]
+        return fec_checked(code, res["n0"], np.where(prbs(res["nc"]) == 1, -llr, llr))[1]
+    if code in ("convrs", "rs"):
+        return not res["rs_fails"]
+    return None
+
+
+def mic_outcome(res):
+    """v7.30: what one input gave for a frame, in words."""
+    if res is None:
+        return "not found"
+    if res["type"] == "sound":
+        d = res["room"].get("drr")
+        return "DRR not measurable" if d is None else f"DRR {d:+.1f} dB"
+    ok = res["checked"]
+    if res["type"] == "jpeg":
+        return "CRC-32 holds" if ok else "CRC-32 fails"
+    if ok is None:
+        return f"{res['chan_errors']} of {res['nc']} channel bits corrected"
+    return "a codeword" if ok else "not a codeword"
+
+
+def decode_mics(Y, fs, spacing=MIC_SPACING, which="all", verbose=True, **kw):
+    """v7.30: a recording by several microphones of one recorder, Y samples x channels. Each channel is moved onto the
+    first by its delay (mic_delays), scaled to the first's level in MIC_BAND, and added; decode reads the sum, at the
+    next highest peaks of the correlation (up to MIC_TRIES) while a frame it finds is not vouched for by its code
+    (frame_checked), then (which 'all') each microphone alone. For each frame the result kept is the first of the sums,
+    microphone 1, microphone 2... that its code vouches for; if none does, the one with the fewest channel bits
+    corrected, in proportion. A channel silent in the band, or a copy of an earlier one, is left out. kw: decode's
+    settings. Returns the frames, each with 'mic' (what it was kept from) and 'mics' (each input's outcome)."""
+    Y = np.asarray(Y, dtype=float)
+    Y = Y - Y.mean(axis=0)
+    name = lambda k: f"microphone {k + 1}"
+    keep, notes = [], []
+    for k in range(Y.shape[1]):
+        same = next((j for j in keep if np.array_equal(Y[:, j], Y[:, k])), None)
+        if same is None:
+            keep.append(k)
+        else:
+            notes.append(f"{name(k)} left out: the same samples as {name(same)}")
+    pw = {}
+    for k in keep:
+        s = mic_spectra(Y[:, k], Y[:, k], fs)
+        pw[k] = float(s[1][s[3]].sum())
+    top = max(pw.values())
+    for k in list(keep):
+        if len(keep) > 1 and pw[k] <= MIC_SILENT * top:
+            keep.remove(k)
+            notes.append(f"{name(k)} left out: silent from {MIC_BAND[0] / 1000:g} to {MIC_BAND[1] / 1000:g} kHz")
+    if verbose:
+        for s in notes:
+            print(s + " (v7.30)")
+    if len(keep) == 1:
+        if verbose:
+            print(f"one microphone (v7.30): {name(keep[0])} alone")
+        frames = decode(np.ascontiguousarray(Y[:, keep[0]]), fs, verbose=verbose, **kw)
+        for f in frames:
+            f["mic"] = name(keep[0])
+        return frames
+    r, others = keep[0], keep[1:]
+    cand, gain, parts = {}, {}, []
+    for k in others:
+        cand[k], pr, pk = mic_delays(Y[:, r], Y[:, k], fs, spacing)
+        gain[k] = math.sqrt(pr / pk) if pk > 0 else 0.0
+        parts.append(f"{name(k)} " + ", then ".join(f"{1000 * d / fs:+.3f} ms (peak {p:.2f})" for d, p in cand[k])
+                     + f" against {name(r)}, level {20 * math.log10(gain[k]):+.1f} dB")
+    # the delays to try together: with three microphones or more, each choice of one peak per microphone, ranked by
+    # the correlations of every pair at the delays it implies (steered response power), so that they agree
+    combos = [()]
+    for k in others:
+        combos = [cb + (dp,) for cb in combos for dp in cand[k]]
+    if len(others) > 1:
+        cc = {(k, l): mic_gcc(Y[:, k], Y[:, l], fs)[0] for k, l in itertools.combinations(others, 2)}
+        srp = lambda cb: sum(p for _, p in cb) + sum(mic_at(cc[others[i], others[j]], cb[j][0] - cb[i][0])
+                                                     for i, j in itertools.combinations(range(len(others)), 2))
+        combos.sort(key=lambda cb: -srp(cb))
+    combos = combos[:MIC_TRIES]
+    if verbose:
+        print(f"{len(keep)} microphones (v7.30): " + "; ".join(parts) + f" (GCC-PHAT from {MIC_BAND[0] / 1000:g} to "
+              f"{min(MIC_BAND[1], 0.95 * fs / 2) / 1000:g} kHz, within {1000 * (spacing / C_AIR + MIC_MARGIN):.2f} ms); "
+              f"the receiver reads their sum, each moved onto {name(r)} by its delay, at the next peaks too while a frame "
+              f"is not vouched for by its code" + (", then each microphone alone" if which == "all" else ""))
+    inputs, outs = [], []
+    for i, cb in enumerate(combos):                           # the sum, at the highest peak, then the next ones if needed
+        ys = Y[:, r].copy()
+        for k, (d, _) in zip(others, cb):
+            ys += gain[k] * mic_shift(Y[:, k], -d)
+        fr = decode(ys, fs, verbose=verbose and i == 0, **kw)
+        for f in fr:
+            f["checked"] = frame_checked(f)
+        inputs.append(("the sum" if i == 0 else "the sum at " + ", ".join(f"{1000 * d / fs:+.3f} ms" for d, _ in cb), None))
+        outs.append(fr)
+        if fr and all(f["checked"] for f in fr):
+            break
+    for k in (keep if which == "all" else []):
+        fr = decode(np.ascontiguousarray(Y[:, k]), fs, verbose=False, **kw)
+        for f in fr:
+            f["checked"] = frame_checked(f)
+        inputs.append((name(k), None))
+        outs.append(fr)
+    groups = []                                               # the same frame found by several inputs: starts within 0.25 s
+    for t, i, f in sorted(((f["t"], i, f) for i, fr in enumerate(outs) for f in fr), key=lambda v: (v[0], v[1])):
+        if groups and t - groups[-1][0] < 0.25 and i not in groups[-1][1]:
+            groups[-1][1][i] = f
+        else:
+            groups.append((t, {i: f}))
+    frames = []
+    for _, g in groups:
+        idx = sorted(g)
+        ok = [i for i in idx if g[i]["checked"]]
+        err = {i: g[i]["chan_errors"] / max(1, g[i]["nc"]) for i in idx if g[i].get("chan_errors") is not None}
+        pick = ok[0] if ok else min(err, key=lambda i: (err[i], i)) if err else idx[0]
+        res = g[pick]
+        res["mic"] = inputs[pick][0]
+        res["mics"] = {lab: mic_outcome(g.get(i)) for i, (lab, _) in enumerate(inputs)}
+        frames.append(res)
+    if verbose and len(inputs) > 1 and frames:
+        print(("what the sum and each microphone gave" if which == "all" else "what each sum gave") + " (v7.30):")
+        for res in frames:
+            print(f"  frame at {res['t']:.2f} s: " + "; ".join(f"{lab}, {v}" for lab, v in res["mics"].items())
+                  + f". Kept: {res['mic']}'s")
+    return frames
+
+
+def frac_impulse(n, at, K=32):
+    """v7.30: n samples of a unit impulse at the time `at` (in samples, real): a windowed sinc."""
+    h = np.zeros(n)
+    k = np.arange(max(0, int(math.floor(at)) - K), min(n, int(math.floor(at)) + K + 1))
+    u = k - at
+    h[k] = np.sinc(u) * (0.5 + 0.5 * np.cos(np.pi * u / K)) * (np.abs(u) < K)
+    return h
+
+
+def mics_room(rt60, drr, mics, spacing, fs=FS_TX, seed=1):
+    """v7.30: synthetic_room's model at `mics` microphones in a line, `spacing` m apart. The direct sound comes from a
+    random direction at an angle theta to their line and reaches microphone k + 1 k spacing cos(theta) / C_AIR later
+    than microphone 1 (all of them a little late, so that none is cut). The diffuse tails of two microphones d apart have
+    at each frequency f the coherence of a diffuse field, sin(x) / x with x = 2 pi f d / C_AIR (a Cholesky factor of
+    that matrix applied to independent tails); each tail is scaled for the DRR. Returns (mics x samples, theta)."""
+    rng = np.random.default_rng(seed)
+    d0, n = round(0.005 * fs), round((0.005 + 1.5 * rt60) * fs)
+    t = (np.arange(n) - d0) / fs
+    env = np.exp(-6.9078 * t / rt60) * np.clip((t - 0.001) / 0.005, 0, 1)
+    W = rng.standard_normal((mics, n))
+    pos = spacing * np.arange(mics)
+    f = np.fft.rfftfreq(n, 1.0 / fs)
+    L = np.linalg.cholesky(np.sinc(2 * f[:, None, None] * np.abs(pos[:, None] - pos[None, :]) / C_AIR) + 1e-9 * np.eye(mics))
+    tails = np.fft.irfft(np.einsum("fij,jf->if", L, np.fft.rfft(W, axis=1)), n, axis=1)
+    theta = float(rng.uniform(0, np.pi))
+    lead = max(4e-4, pos[-1] / C_AIR + 1e-4)
+    H = np.zeros((mics, n))
+    for k in range(mics):
+        tail = tails[k] * env
+        H[k] = frac_impulse(n, d0 + (lead + pos[k] * math.cos(theta) / C_AIR) * fs) + tail * np.sqrt(10 ** (-drr / 10) / np.sum(tail ** 2))
+    return H, theta
+
+
 # ---------------------------------------------------------------- command line
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -4478,16 +5520,16 @@ def main():
                            help="OFDM: DQPSK (no pilots, the default), or QPSK, 8PSK, 16QAM, 64QAM, 256QAM with pilots (2, 3, 4, 6, 8 bits per subcarrier); "
                                 "single carrier: QPSK, 16QAM, 64QAM, 256QAM (the default) or 1024QAM (v7.5, phones close together in a quiet room); "
                                 "wide OFDM (v7.21): QPSK to 1024QAM (256QAM the default)")
-            p.add_argument("--tones", choices=TONE_SETS, default="low", help="hop: tone hopping, for reverberant rooms")
+            p.add_argument("--tones", choices=TONE_SETS, help="hop: tone hopping, for reverberant rooms (default low; v7.29: hop for --sound)")
             p.add_argument("--train", choices=list(SC_TRAIN), default="medium",
-                           help="single carrier: training of 640, 1280 or 2560 symbols (wide band: 896, 1792, 3584; fast: 1056, 2080, 4192), echoes up to 20, 47 or 100 ms (as OFDM's guard)")
+                           help="burst (v7.26): long acquisition then short tracking pilots, whole-frame receiver; legacy training of 640, 1280 or 2560 symbols (wide band: 896, 1792, 3584; fast: 1056, 2080, 4192), echoes up to 20, 47 or 100 ms (as OFDM's guard)")
             p.add_argument("--wide", action="store_true",
                            help="v7.4, single carrier: the wide band, 13 714 symbols/s from 2.3 to 20.5 kHz (an LDPC or a polar code; receivers before v7.4 ignore it); "
                                 "v7.21, OFDM: wide OFDM, 2.3 to 20.5 kHz, N 8192 or 4096, QPSK to 1024QAM (an LDPC or a polar code; receivers before v7.21 ignore it)")
             p.add_argument("--fast", action="store_true",
                            help="v7.19, single carrier: the fast wide band, 16 000 symbols/s from 2.3 to 20.5 kHz (roll-off 1/7: 17 %% more symbols "
                                 "than --wide for about 0.6 dB less SNR; an LDPC or a polar code; receivers before v7.19 ignore it)")
-            p.add_argument("--pre", type=int, choices=sorted(PILOTS), default=127, help="preamble length, longer reaches farther")
+            p.add_argument("--pre", type=int, choices=sorted(PILOTS), help="preamble length, longer reaches farther (default 127; v7.29: 511 for --sound)")
             p.add_argument("--control", choices=("short", "long"), default="short",
                            help="OFDM and single carrier: the short control part (v6, 0.19 s; v5 receivers do not read it) "
                                 "or the 400 bit/s one (0.65 s with --pre 127; it reaches farther)")
@@ -4500,10 +5542,11 @@ def main():
                            "a restart marker on every row of blocks, saved next to the WAV")
             p.add_argument("--width", type=int, help="with --quality: scale the picture down to this width")
             p.add_argument("--grey", action="store_true", help="with --quality: a grey JPEG")
-            p.add_argument("--code", choices=[c for c in CODES if c not in (None, "rs")] + LDPC_CODES + [LDPC56] + POLAR_CODES, default="none",
+            p.add_argument("--code", choices=[c for c in CODES if c not in (None, "rs")] + ["convrs"] + LDPC_CODES + [LDPC56] + POLAR_CODES, default="none",
                            help="turbo, turbo3, turbo4: turbo code of rate 1/2, 1/3, 1/4; ldpc4, ldpc3, ldpc, ldpc23, ldpc34, ldpc56: "
                                 "LDPC code (v7) of rate 1/4, 1/3, 1/2, 2/3, 3/4 (v7.6: 5/6); polar3, polar, polar23: polar code (v7.3) of rate 1/3, 1/2, 2/3, "
-                                "with an 11-bit CRC per block and list decoding; Reed-Solomon (v0) is still decoded but no longer sent")
+                                "with an 11-bit CRC per block and list decoding; convrs (v7.28, the tone modes): Reed-Solomon, then the convolutional code, "
+                                "about the airtime of ldpc3; Reed-Solomon alone (v0) is still decoded but no longer sent")
             p.add_argument("--sound", action="store_true", help="room sounding frame instead of a message")
             p.add_argument("--order", type=int, choices=sorted(SOUND_TAPS), default=15, help="sounding period 2^order - 1 samples at 48 kHz")
             p.add_argument("--periods", type=int, choices=range(1, 9), default=4, help="sounding periods averaged")
@@ -4518,17 +5561,30 @@ def main():
             p.add_argument("--ppm", type=float, default=0.0, help="clock offset of the microphone")
             p.add_argument("--fs", type=int, default=44100, help="sample rate of the microphone")
             p.add_argument("--seed", type=int, default=1)
+            p.add_argument("--mics", type=int, choices=range(1, 9), default=1,
+                           help="v7.30, model room: this many microphones of one recorder in a line, --spacing apart, each with its "
+                                "own echo and noise (one channel each)")
+            p.add_argument("--spacing", type=float, default=0.1, help="v7.30: the microphones' spacing in m (default 0.1)")
             p.add_argument("-o", "--out", default="heard.wav")
         else:
             p.add_argument("wav", nargs="?")
             p.add_argument("--listen", type=float, help="record this many seconds from the microphone")
             p.add_argument("--fs", type=int, default=48000)
+            p.add_argument("--channels", type=int, default=1, help="v7.30, with --listen: record this many channels "
+                           "(microphones of one audio interface, or of an Aggregate Device on a Mac)")
+            p.add_argument("--mic", default="all", help="v7.30, a recording with several channels, read as microphones of one "
+                           "recorder: all (the default): their sum in step with the direct sound, then each alone, keeping for each "
+                           "frame what its code vouches for; sum: the sum only; 1, 2...: that microphone alone (v7.29 read the first)")
+            p.add_argument("--spacing", type=float, default=MIC_SPACING, help="v7.30: how far apart the microphones can be, in m "
+                           "(default 0.2); their delay is looked for within it")
             p.add_argument("--soft", choices=("cal", "ratio"), default="cal")
             p.add_argument("--det", choices=("smap", "lmmse"), default="smap", help="single carrier: soft SMAP or linear MMSE detector")
             p.add_argument("--effort", choices=list(SC_EFFORT), default="fast",
                            help="single carrier: fast (SMAP 30 steps, at most 4 passes) or full (150 steps, 8 passes)")
-            p.add_argument("--est", choices=SC_EST, default="ls",
-                           help="single carrier: the room estimate, least squares or MMSE (prior power per tap from a pilot)")
+            p.add_argument("--est", choices=SC_EST, default="whole",
+                           help="single carrier: the room estimate. whole (v7.25): one room for the whole part, its first taps "
+                                "following time; ls, mmse: v7.24's receiver, a room per training block, the first by least "
+                                "squares or by MMSE (prior power per tap from a pilot)")
             p.add_argument("--ir", default="room_ir.wav", help="where to save the impulse response of a room sounding")
             p.add_argument("--plot", action="store_true", help="plot the room sounding (needs matplotlib)")
             p.add_argument("--jpg", default="received", help="v7.1: JPEG files received are saved as JPG_1.jpg, JPG_2.jpg... "
@@ -4536,6 +5592,16 @@ def main():
     a = ap.parse_args()
     if a.cmd == "sim":
         x, fs_x = read_wav(a.wav)
+        if a.mics > 1:                                        # v7.30: several microphones of one recorder
+            if a.ir:
+                raise SystemExit("--mics needs the model room (leave out --ir)")
+            H, theta = mics_room(a.rt60, a.drr, a.mics, a.spacing, fs_x, a.seed)
+            y = np.stack([simulate(x, fs_x, h, fs_x, a.snr, a.ppm, a.fs, a.seed * 7 + k) for k, h in enumerate(H)], axis=1)
+            write_wav(a.out, y / max(1.0, np.abs(y).max()), a.fs)
+            print(f"{a.wav} through model room RT60 {a.rt60} s, DRR {a.drr:+.1f} dB, at {a.mics} microphones {100 * a.spacing:g} cm "
+                  f"apart (the speaker {math.degrees(theta):.0f} degrees off their line), SNR {a.snr:.0f} dB, {a.ppm:+.0f} ppm, "
+                  f"{a.fs} Hz -> {a.out}")
+            return
         if a.ir:
             h, fs_h = read_wav(a.ir)
         else:
@@ -4546,6 +5612,10 @@ def main():
         print(f"{a.wav} through {room}, SNR {a.snr:.0f} dB, {a.ppm:+.0f} ppm, {a.fs} Hz -> {a.out}")
         return
     if a.cmd == "tx":
+        if a.pre is None:                                  # v7.29: a sounding reaches the far receivers: 511 bits, hopping
+            a.pre = 511 if a.sound else 127
+        if a.tones is None:
+            a.tones = "hop" if a.sound else "low"
         jpeg = None
         if a.jpeg:                                             # v7.1: a JPEG file as it is (v7.7: any picture file)
             jpeg = open(a.jpeg, "rb").read()
@@ -4568,7 +5638,7 @@ def main():
         x = modulate(segs)
         write_wav(a.out, x, FS_TX)
         if sound:
-            print(f"room sounding: MLS of {2 ** a.order - 1} samples x {a.periods + 1}, preamble {a.pre}, {len(x) / FS_TX:.1f} s -> {a.out}")
+            print(f"room sounding: MLS of {2 ** a.order - 1} samples x {a.periods + 1}, preamble {a.pre}{', hopping' if a.tones == 'hop' else ''}, {len(x) / FS_TX:.1f} s -> {a.out}")
         else:
             how = ofdm_desc(ofdm_wmode(a.guard) if wide else ofdm_mode(a.guard), omap) if mod == "ofdm" else sc_desc(omap, SC_SIZES[wide][2][a.train], wide) if mod == "sc" else f"{mod} tones"
             if mod in ("ofdm", "sc"):
@@ -4583,11 +5653,19 @@ def main():
         if a.listen:
             import sounddevice as sd
             print(f"listening for {a.listen} s...")
-            y, fs = sd.rec(int(a.listen * a.fs), samplerate=a.fs, channels=1, blocking=True)[:, 0], a.fs
+            y, fs = sd.rec(int(a.listen * a.fs), samplerate=a.fs, channels=a.channels, blocking=True), a.fs   # v7.30: channels
+            y = y[:, 0] if a.channels == 1 else y
             write_wav("recording.wav", y, fs)
         else:
-            y, fs = read_wav(a.wav)
-        frames = decode(y, fs, soft=a.soft, det=a.det, effort=a.effort, est=a.est)
+            y, fs = read_wav(a.wav, channels=True)
+        Y = np.asarray(y).reshape(len(y), -1)                 # v7.30: samples x channels
+        if not (a.mic in ("all", "sum") or a.mic.isdigit() and 1 <= int(a.mic) <= Y.shape[1]):
+            raise SystemExit(f"--mic {a.mic}: all, sum, or a microphone from 1 to {Y.shape[1]}")
+        if Y.shape[1] > 1 and a.mic in ("all", "sum"):
+            frames = decode_mics(Y, fs, a.spacing, a.mic, soft=a.soft, det=a.det, effort=a.effort, est=a.est)
+        else:
+            k = int(a.mic) - 1 if a.mic.isdigit() else 0
+            frames = decode(np.ascontiguousarray(Y[:, k]), fs, soft=a.soft, det=a.det, effort=a.effort, est=a.est)
         if not frames:
             print("no frame found")
         for f in frames:
