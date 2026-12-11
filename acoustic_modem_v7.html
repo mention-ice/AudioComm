@@ -111,6 +111,11 @@ figure{margin:0;max-width:100%}figcaption{font-size:12px;color:var(--muted);marg
 .log tbody tr{cursor:pointer}.log tbody tr:hover td,.log tr[aria-selected="true"] td{background:var(--bg)}
 .log tr[aria-selected="true"] td:first-child{box-shadow:inset 3px 0 var(--accent)}
 .r-ok{color:var(--ok)}.r-warn{color:var(--warn)}.r-bad{color:var(--bad)}
+/* v7.30: two microphones, side by side */
+.two{table-layout:fixed}.two th{text-align:left;font-weight:600;font-size:12px;color:var(--muted);padding:4px 6px}
+.two th:first-child{width:28%}.log.two td:first-child,.log.two td:last-child{white-space:normal;text-align:left}
+.log.two tbody tr{cursor:default}.two td.r{cursor:pointer;font-weight:600}.log.two td.r:hover,.log.two td.sel{background:var(--bg)}
+.two small{display:block;font-weight:400;color:var(--muted);font-size:12px}
 .stat[title]{cursor:help}
 .help dt{font-size:13px;font-weight:600;margin-top:6px}.help dd{margin:0;color:var(--muted);font-size:13px}
 details .row{margin:8px 0}
@@ -243,6 +248,15 @@ a.help-link { color:var(--accent); text-underline-offset:.17em; }
   <p id="micHelp" class="muted hidden" role="alert"><span id="micReason"></span> <a class="help-link" href="../Bit2Noisy/check/index.html">Open Device Check</a></p>
   <div class="row hidden" id="teleRx"><label class="muted"><input type="checkbox" id="teleAuto"> Send failed frames automatically</label>
     <span class="muted">This page reports each frame's SNR and result for the class summary. Audio is sent only when you press "Send this recording" or tick the box.</span></div>
+  <div class="row"><label class="muted"><input type="checkbox" id="twoOn"> Two microphones: compare microphone 1, microphone 2 and both together</label></div>
+  <div id="twoBox" class="hidden">
+    <p class="muted">For an input with two channels, such as an audio interface or two USB microphones joined as an Aggregate Device in Audio MIDI Setup (Mac), in Chrome or Edge, with the microphones 5 to 20 cm apart. Microphone 1 is channel 1. <b>Both</b> is what <code>audiocomm_v7.py</code> gives on a two-channel recording: microphone 2 moved onto microphone 1 by their delay (the peak of their GCC-PHAT) and added, tried at up to three delays, then each microphone alone if the sum fails. The sum lags about 1.5 s behind the microphones.</p>
+    <div class="row"><button class="btn" id="twoFileBtn">Read a two-channel WAV…</button><input type="file" id="twoFile" accept=".wav,audio/wav,audio/x-wav" hidden><button class="btn hidden" id="twoRecBtn">Download both channels of this frame (WAV)</button></div>
+    <p class="muted" id="twoStat" role="status"></p>
+    <div class="logbox"><table class="log two hidden" id="twoTab"><caption>Each frame as each input gave it, newest first: click a result to show it below</caption>
+      <thead><tr><th>Frame</th><th>Microphone 1</th><th>Microphone 2</th><th>Both</th></tr></thead><tbody id="twoBody"></tbody></table></div>
+    <p class="muted" id="twoTally"></p>
+  </div>
   <div class="rxmsg" id="rxMsg">
     <div class="progress"><div id="rxProg"></div></div>
     <div id="rxOutText" class="rxtext" style="margin-top:10px"></div>
@@ -314,7 +328,7 @@ a.help-link { color:var(--accent); text-underline-offset:.17em; }
 
 <script id="modem-core">
 // ---- modem core (no DOM): shared by the page and the offline tests ----
-const MODEM_VERSION = 'v7.29', MODEM_DATE = '8 December 2026';   // shown at the foot of the pages (v7.24)
+const MODEM_VERSION = 'v7.30', MODEM_DATE = '11 December 2026';   // shown at the foot of the pages (v7.24)
 // © 2026 Sheng Yang. All rights reserved.
 const PILOT = Array.from("0000000111111011111001111010111000011011101001100010101100000101111000111011011001001010010000100111001011010001000110011010101", Number);
 // Longer preambles for longer distances: maximum-length sequences of 255 and 511 bits (the 127-bit one is unchanged)
@@ -4308,7 +4322,7 @@ class Receiver {
     this.dets = Object.entries(PILOTS).map(([n, P]) => ({ NP: +n, P, a: Float32Array.from(P, x => 2 * x - 1),
       offs: Int32Array.from(P, (_, j) => Math.round(j * this.Lr)), thr: 0.3 * Math.sqrt(127 / n) }));
     this.look = Math.max(...this.dets.map(t => t.offs[t.NP - 1]));
-    this.cap = Math.ceil(fs * 160);
+    this.cap = Math.ceil(fs * (cfg.cap || 160));   // v7.30: cfg.cap, in seconds (160 unless given)
     this.y = new Float32Array(this.cap); this.z0 = new Float32Array(this.cap); this.z1 = new Float32Array(this.cap); this.d = new Float32Array(this.cap);
     this.base = 0; this.n = 0; this.nz = 0;
     this.C = new Float64Array(4); this.H = new Float64Array(4 * this.Lw);
@@ -4691,6 +4705,236 @@ class Receiver {
                   recording: this.y.slice(s0 - this.base, s1 - this.base), fs };
     this.state = 'search'; this.sp = Math.round(p1 + Delta * rho + NP * Lr); this.s6 = Math.max(this.s6, Math.round(this.sp * this.r6));
     this.cb.onDone && this.cb.onDone(res);
+  }
+}
+
+// v7.30: two microphones of one recorder, read as the script's decode_mics reads them. Microphone 2 is moved onto
+// microphone 1 by a delay at a peak of their GCC-PHAT (MIC_BAND, blocks of MIC_BLOCK samples, Hann window, half overlap:
+// the cross-spectrum whitened, only its phase kept), scaled to microphone 1's level in that band, and the two are added:
+// the direct sound adds in amplitude, the echo and the noise, nearly independent above c / 2d, in power.
+// TwoMics, for the page, does it in two steps. Live, MicSum keeps the cross-spectrum with a memory of MIC_MEM s and forms
+// MIC_TRIES sums, at its highest peaks, MIC_LAG s behind the microphones, so that the delay is measured on a frame by the
+// time the frame's start comes out; a receiver on each sum finds the frames (a sum keeps its delay while it stays one of
+// the peaks, and while its receiver is inside a frame). Then each frame, once it is all in, is read again as the script
+// reads a recording: the GCC-PHAT on the frame alone, the sum at its highest peak, then at the next ones while the
+// frame's code does not vouch for it; both() keeps, as the script does, the first result whose code vouches for the
+// frame (the sums, then each microphone alone), otherwise the one whose code corrected the fewest bits.
+const MIC_SPACING = 0.2, MIC_MARGIN = 2e-4, C_AIR = 343, MIC_BAND = [2300, 20500], MIC_BLOCK = 4096, MIC_SILENT = 1e-6, MIC_TRIES = 3;
+const MIC_MEM = 8, MIC_LAG = 1.5, MIC_K = 32, MIC_BUF = 60, MIC_MATCH = 0.25, MIC_CAP = 90;
+const micTables = new Map();
+class MicGcc {   // the cross-spectrum of two microphones, block by block (lam: the memory per block, 1 for none)
+  constructor(fs, lam = 1, spacing = MIC_SPACING) {
+    const B = MIC_BLOCK, key = fs + '/' + spacing;
+    if (!micTables.has(key)) {
+      const k0 = Math.ceil(MIC_BAND[0] * B / fs), k1 = Math.min(B / 2 - 1, Math.floor(Math.min(MIC_BAND[1], 0.95 * fs / 2) * B / fs));
+      const nb = k1 - k0 + 1, m = Math.ceil((spacing / C_AIR + MIC_MARGIN) * fs), nd = 2 * m + 3, cs = new Float32Array(nd * nb), sn = new Float32Array(nd * nb);
+      for (let i = 0; i < nd; i++) for (let k = 0; k < nb; k++) { const a = 2 * Math.PI * (k0 + k) * (i - m - 1) / B; cs[i * nb + k] = Math.cos(a); sn[i * nb + k] = Math.sin(a); }
+      micTables.set(key, { k0, nb, m, nd, cs, sn, win: Float64Array.from({ length: B }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (B - 1))) });   // numpy's hanning
+    }
+    Object.assign(this, micTables.get(key), { fs, B, lam, P1: 0, P2: 0, blocks: 0, peaks: [] });
+    Object.assign(this, { Sr: new Float64Array(this.nb), Si: new Float64Array(this.nb), cv: new Float64Array(this.nd),
+                          re1: new Float64Array(B), im1: new Float64Array(B), re2: new Float64Array(B), im2: new Float64Array(B) });
+  }
+  add(y1, y2, s, mask = -1) {   // the block of samples s .. s + B - 1 of y1 and y2 (ring buffers: indices & mask)
+    const { B, re1, im1, re2, im2, win, k0, nb, Sr, Si, lam } = this;
+    for (let i = 0; i < B; i++) { const j = (s + i) & mask, ok = mask !== -1 || j < y1.length; re1[i] = ok ? y1[j] * win[i] : 0; re2[i] = ok ? y2[j] * win[i] : 0; im1[i] = 0; im2[i] = 0; }
+    fft(re1, im1); fft(re2, im2);
+    let p1 = 0, p2 = 0;
+    for (let k = 0; k < nb; k++) {
+      const a = re1[k0 + k], b = im1[k0 + k], c = re2[k0 + k], d = im2[k0 + k];
+      Sr[k] = lam * Sr[k] + a * c + b * d; Si[k] = lam * Si[k] + b * c - a * d;   // Y1 conj(Y2)
+      p1 += a * a + b * b; p2 += c * c + d * d;
+    }
+    this.P1 = lam * this.P1 + p1; this.P2 = lam * this.P2 + p2; this.blocks++;
+  }
+  measure() {   // the GCC-PHAT at the delays -m-1 .. m+1 (1 where every frequency agrees), its MIC_TRIES highest peaks
+    const { nb, nd, m, Sr, Si, cs, sn, cv } = this, wr = new Float64Array(nb), wi = new Float64Array(nb);
+    for (let k = 0; k < nb; k++) { const a = Math.hypot(Sr[k], Si[k]); wr[k] = a > 0 ? Sr[k] / a : 0; wi[k] = a > 0 ? Si[k] / a : 0; }
+    for (let i = 0; i < nd; i++) { let s = 0; const o = i * nb; for (let k = 0; k < nb; k++) s += wr[k] * cs[o + k] + wi[k] * sn[o + k]; cv[i] = s / nb; }
+    const top = []; for (let i = 1; i < nd - 1; i++) if (cv[i] >= cv[i - 1] && cv[i] >= cv[i + 1]) top.push(i);
+    top.sort((x, y) => cv[y] - cv[x]);
+    return this.peaks = top.slice(0, MIC_TRIES).map(i => {   // d: by how many samples microphone 2 lags microphone 1
+      const a = cv[i - 1], b = cv[i], c = cv[i + 1], q = a - 2 * b + c, u = q < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / q)) : 0;
+      return { d: i - m - 1 + u, p: b };
+    });
+  }
+  level() {   // microphone 2's gain onto microphone 1's level in the band; silent: which one is 60 dB under the other
+    const s2 = !(this.P2 > MIC_SILENT * this.P1), s1 = !(this.P1 > MIC_SILENT * this.P2);
+    return { silent: s2 ? 2 : s1 ? 1 : 0, g: s2 ? 0 : s1 ? 1 : Math.sqrt(this.P1 / this.P2) };
+  }
+}
+function micTaps(tau) {   // microphone 2 read at t + tau: whole samples mi, then a windowed sinc of 2 MIC_K + 2 taps
+  const K = MIC_K, mi = Math.floor(tau), f = tau - mi, h = new Float64Array(2 * K + 2);
+  for (let j = -K; j <= K + 1; j++) { const x = f - j; h[j + K] = (Math.abs(x) < 1e-12 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * (0.5 + 0.5 * Math.cos(Math.PI * x / (K + 1))); }
+  return { tau, mi, h };
+}
+function micSum(y1, y2, tau, g) {   // y1 + g y2(t + tau)
+  const { mi, h } = micTaps(tau), K = MIC_K, n = y1.length, s = Float32Array.from(y1);
+  if (g) for (let t = 0; t < n; t++) { const b = t + mi - K; let v = 0; for (let j = 0; j < 2 * K + 2; j++) { const q = b + j; if (q >= 0 && q < n) v += h[j] * y2[q]; } s[t] += g * v; }
+  return s;
+}
+function micDelays(y1, y2, fs) {   // the script's mic_delays on a whole stretch: its peaks and the gain
+  const gc = new MicGcc(fs), B = MIC_BLOCK, n = Math.min(y1.length, y2.length);
+  if (n < B) gc.add(y1, y2, 0); else for (let s = 0; s + B <= n; s += B >> 1) gc.add(y1, y2, s);
+  return { peaks: gc.measure(), ...gc.level() };
+}
+class MicSum {   // live: MIC_TRIES sums at the highest peaks, MIC_LAG s behind the microphones, and the last MIC_BUF s of both
+  constructor(fs, slots = MIC_TRIES) {
+    let cap = 1; while (cap < fs * MIC_BUF) cap <<= 1;
+    Object.assign(this, { fs, gcc: new MicGcc(fs, Math.exp(-(MIC_BLOCK >> 1) / (MIC_MEM * fs))), cap, mask: cap - 1, y1: new Float32Array(cap), y2: new Float32Array(cap),
+      n: 0, out: 0, next: MIC_BLOCK, lag: Math.round(MIC_LAG * fs), g: 0, silent: 2, same: true, slots: Array.from({ length: slots }, () => ({ hold: false, ...micTaps(0) })) });
+  }
+  push(b1, b2) {   // the next samples of both microphones; returns each sum's samples that are ready
+    const { mask, slots } = this, B = MIC_BLOCK, K = MIC_K;
+    for (let i = 0; i < b1.length; i++) { const j = (this.n + i) & mask; this.y1[j] = b1[i]; this.y2[j] = b2[i]; if (this.same && b1[i] !== b2[i]) this.same = false; }
+    this.n += b1.length;
+    while (this.next <= this.n) {
+      this.gcc.add(this.y1, this.y2, this.next - B, mask); this.next += B >> 1;
+      const free = slots.filter(s => !s.hold);
+      if (!free.length) continue;
+      const pk = this.gcc.measure();
+      if (free.length === slots.length) Object.assign(this, this.gcc.level());   // the level changes only between frames
+      // a free sum whose delay is still one of the peaks keeps it (as the peak moves); the others take the peaks left
+      const held = slots.filter(s => s.hold).map(s => s.tau), avail = pk.filter(p => held.every(u => Math.abs(u - p.d) > 1)), moved = [];
+      for (const s of free) {
+        const i = avail.findIndex(p => Math.abs(p.d - s.tau) <= 1);
+        if (i < 0) { moved.push(s); continue; }
+        const p = avail.splice(i, 1)[0]; if (Math.abs(p.d - s.tau) > 0.25) Object.assign(s, micTaps(p.d));
+      }
+      for (const s of moved) { const p = avail.shift(); if (p) Object.assign(s, micTaps(p.d)); }
+    }
+    const N = Math.max(0, this.n - this.lag - this.out), outs = slots.map(() => new Float32Array(N)), g = this.g;
+    for (let i = 0; i < N; i++) {
+      const t = this.out + i, a = this.y1[t & mask];
+      for (let k = 0; k < slots.length; k++) {
+        let v = 0;
+        if (g) { const { mi, h } = slots[k], b = t + mi - K; for (let j = 0; j < 2 * K + 2; j++) { const q = b + j; if (q >= 0 && q < this.n) v += h[j] * this.y2[q & mask]; } }
+        outs[k][i] = a + g * v;
+      }
+    }
+    this.out += N;
+    return outs;
+  }
+  seg(a, b) {   // copies of both microphones' samples a .. b - 1, or null if no longer held
+    a = Math.max(0, Math.floor(a)); b = Math.min(this.n, Math.ceil(b));
+    if (b <= a || a < this.n - this.cap) return null;
+    const y1 = new Float32Array(b - a), y2 = new Float32Array(b - a);
+    for (let i = a; i < b; i++) { y1[i - a] = this.y1[i & this.mask]; y2[i - a] = this.y2[i & this.mask]; }
+    return { y1, y2, a };
+  }
+}
+// What microphone 1, microphone 2 and the sum receive, frame by frame. rows: newest first, each { id, t (s), hdr, time,
+// cells: [microphone 1, microphone 2, the sum], seg: both microphones over the frame }, a cell { state } while it is
+// under way, { res } once read, { lost }; micBoth(row): what the two microphones give together. cb: scDecode (the single
+// carrier's decoder, here if not given), finish(res) (checks on a result, may return a promise), change() (a row
+// changed), own1 (read microphone 1 here; otherwise its receiver's events come through state1 and done1).
+const micVouched = r => !!r && (r.codeword === true || r.crcOk === true || (!!r.truth && r.errs === 0));
+const micErr = r => (r.chErr ?? r.hdr.nc) / Math.max(1, r.hdr.nc);   // the share of channel bits the code corrected
+function micBoth(r) {   // what the two microphones give together, as the script keeps it: the first result whose code
+                        // vouches for the frame (the sum at its peaks, then each microphone alone), otherwise the one
+                        // whose code corrected the fewest channel bits
+  const s = r.cells[2];
+  if (!s || s.state) return s;
+  const c = [s.res && s, ...[0, 1].map(k => r.cells[k] && r.cells[k].res && { res: r.cells[k].res, from: `microphone ${k + 1}` })].filter(Boolean);
+  if (!c.length) return s;
+  return c.find(x => micVouched(x.res)) || c.reduce((a, b) => micErr(b.res) < micErr(a.res) ? b : a);
+}
+class TwoMics {
+  constructor(fs, cfg, cb) {
+    Object.assign(this, { fs, cfg, cb, rows: [], ms: new MicSum(fs), rx: [], at: [], byHdr: [], seq: 0, queue: Promise.resolve() });
+    for (let k = 0; k < 2 + MIC_TRIES; k++) { this.byHdr[k] = new Map(); if (k > 0 || cb.own1) this.rx[k] = this.mkRx(k); }
+  }
+  mkRx(k) {   // 0, 1: microphone 1, 2; 2..: a live sum, only to find frames (its single-carrier frames are not decoded)
+    const rx = new Receiver(this.fs, { ...this.cfg, ...(k < 2 ? {} : { cap: MIC_CAP }) }, {
+      onState: (s, info) => this.state(k, s, info), onDone: res => this.done(k, res),
+      scDecode: k < 2 ? this.cb.scDecode : () => { const row = this.byHdr[k].get(rx.hdr); if (row) this.reread(row, rx.p1 - 0.5 * this.fs, rx.ends + 0.5 * this.fs); return Promise.reject('found'); }
+    });
+    return rx;
+  }
+  push(b1, b2) {   // (the page passes microphone 1 to its own receiver after this)
+    this.ms.slots.forEach((s, i) => { s.hold = this.rx[2 + i].state !== 'search'; });
+    const sums = this.ms.push(b1, b2);
+    if (this.rx[0]) this.rx[0].push(b1);
+    this.rx[1].push(b2);
+    if (sums[0].length) sums.forEach((s, i) => this.rx[2 + i].push(s));
+  }
+  finish() {   // the end of a recording: what is left of the sums, then silence
+    const z = new Float32Array(this.ms.lag + 3 * this.fs);
+    for (let i = 0; i < z.length; i += 4096) this.push(z.subarray(i, Math.min(z.length, i + 4096)), z.subarray(i, Math.min(z.length, i + 4096)));
+  }
+  row(t, hdr) {   // the row of the frame that starts at t s, made if new
+    let r = this.rows.find(r => Math.abs(r.t - t) < MIC_MATCH);
+    if (!r) { r = { id: ++this.seq, t, hdr, time: new Date(), cells: [null, null, null] }; this.rows.unshift(r); this.rows.sort((a, b) => b.t - a.t); this.rows.splice(12); }
+    return r;
+  }
+  state1(s, info) { this.state(0, s, info); }
+  both(r) { return micBoth(r); }
+  done1(res) { this.done(0, res); }
+  state(k, s, info) {   // room soundings are left out: nothing to decode
+    if (s === 'detected') { this.at[k] = info.t; return; }
+    if (k >= 2 && s !== 'header') return;
+    if (s === 'header') {
+      if (info.type === 'sound') return;
+      const r = this.row(this.at[k] ?? 0, info); this.byHdr[k].set(info, r);
+      if (k >= 2) return;
+      r.cells[k] = { state: 'receiving…' };
+    } else if (s === 'decoding') { const r = this.byHdr[k].get(info); if (!r) return; r.cells[k] = { state: 'decoding…' }; }
+    else if (s === 'lost') {   // a single-carrier frame whose decoder failed (the frames being decoded are in order)
+      if (!/^single carrier/.test(info.reason)) return;
+      const r = this.rows.slice().reverse().find(r => r.cells[k] && r.cells[k].state === 'decoding…');
+      if (!r) return; r.cells[k] = { lost: info.reason };
+    } else return;
+    this.cb.change();
+  }
+  done(k, res) {
+    const r = !res.sound && this.byHdr[k].get(res.hdr);
+    if (!r) return;
+    const p1 = res.t * this.fs, end = res.recording ? p1 - 0.3 * this.fs + res.recording.length : p1 + 10 * this.fs;
+    this.reread(r, p1 - 0.5 * this.fs, end + 0.2 * this.fs);
+    if (k >= 2) return;
+    r.cells[k] = { res };
+    if (k === 0 && !this.cb.own1) { this.cb.change(); return; }   // the page's own receiver: the page checks the result
+    Promise.resolve(this.cb.finish(res)).catch(() => {}).then(() => this.cb.change());
+  }
+  reread(r, a, b) {   // once a frame is all in: both microphones over it, read again
+    if (r.cells[2]) return;
+    const seg = r.seg = this.ms.seg(a, b);   // (the page offers it as a two-channel WAV)
+    r.cells[2] = seg ? { state: 'waiting…' } : { lost: 'no longer held' };
+    this.cb.change();
+    if (seg) this.queue = this.queue.then(() => this.readBoth(r, seg)).catch(e => { r.cells[2] = { lost: String(e) }; this.cb.change(); });
+  }
+  async readBoth(r, { y1, y2, a }) {
+    const { peaks, g, silent } = micDelays(y1, y2, this.fs), tRel = r.t - a / this.fs, tries = peaks.length ? peaks : [{ d: 0, p: 0 }];
+    let best = null;
+    for (let i = 0; i < tries.length && i < MIC_TRIES; i++) {
+      r.cells[2] = { state: `reading both${i ? `, try ${i + 1}` : ''}…` }; this.cb.change();
+      const res = await this.readOnce(micSum(y1, y2, tries[i].d, g), tRel);
+      if (!res) continue;
+      await Promise.resolve(this.cb.finish(res)).catch(() => {});
+      res.both = { tau: tries[i].d / this.fs, peak: tries[i].p, g, silent, tryNo: i + 1, peaks: peaks.map(p => ({ tau: p.d / this.fs, peak: p.p })) };
+      if (!best || (micVouched(res) && !micVouched(best)) || (!micVouched(best) && micErr(res) < micErr(best))) best = res;
+      if (micVouched(res)) break;
+    }
+    r.cells[2] = best ? { res: best, from: best.both.tryNo > 1 ? `the sum at peak ${best.both.tryNo}` : 'the sum' } : { lost: 'not found in the sum' };
+    this.cb.change();
+  }
+  readOnce(y, tRel) {   // a fresh receiver on one sum: the frame that starts nearest tRel s, or null
+    return new Promise(done => {
+      const got = []; let pending = 0, fed = false;
+      const end = () => { if (!fed || pending) return; const c = got.filter(x => !x.sound && Math.abs(x.t - tRel) < 1).sort((x, z) => Math.abs(x.t - tRel) - Math.abs(z.t - tRel)); done(c[0] || null); };
+      const rx = new Receiver(this.fs, { ...this.cfg, cap: y.length / this.fs + 4 }, {
+        onDone: res => got.push(res),
+        scDecode: this.cb.scDecode && ((job, onPass) => { pending++; return this.cb.scDecode(job, onPass).finally(() => { pending--; setTimeout(end, 0); }); })
+      });
+      (async () => {
+        const z = new Float32Array(3 * this.fs), C = 4096;
+        for (let i = 0, j = 0; i < y.length + z.length; i += C, j++) {
+          rx.push(i < y.length ? y.subarray(i, Math.min(y.length, i + C)) : z.subarray(i - y.length, Math.min(z.length, i - y.length + C)));
+          if (j % 32 === 31) await new Promise(ok => setTimeout(ok, 0));
+        }
+        fed = true; end();
+      })();
+    });
   }
 }
 
@@ -5676,6 +5920,10 @@ function showStats(res) {
     if (res.gap > 0.02) st.push([`${res.gap.toFixed(2)} s`, 'signal missing', 'of the message: no tone stood out of the noise there (the microphone was covered, or the sound was interrupted), so those symbols were left to the code instead of being trusted (v7.28)']);
     if (res.timing) st.push([res.timing.map(v => (v > 0 ? '+' : '') + v).join(' → '), 'fine timing, samples', 'fine timing on the message, start → end']);
   }
+  if (res.both) {   // v7.30: from both microphones
+    const b = res.both, L = b.g ? -20 * Math.log10(b.g) : 0, ms = t => `${t >= 0 ? '+' : '−'}${Math.abs(1000 * t).toFixed(3)} ms`;
+    st.push([ms(b.tau), 'microphone 2 moved', `microphone 2, ${Math.abs(L).toFixed(1)} dB ${L >= 0 ? 'louder' : 'quieter'} than microphone 1, scaled to its level, moved by this delay and added to it; the delay is ${b.tryNo === 1 ? 'the highest peak' : `peak ${b.tryNo}`} of their GCC-PHAT over the frame (${b.peaks.map(p => `${ms(p.tau)}: ${p.peak.toFixed(2)}`).join(', ')}; 1 when every frequency agrees)`]);
+  }
   tiles(st);
   if (res.truth && res.truth.jpeg) showJpeg('ref', res.truth.jpeg);   // v7.1
   else if (res.truth) { drawPixels($('refCanvas'), res.truth); $('refFig').classList.remove('hidden'); }
@@ -5828,9 +6076,21 @@ const TAP = `class Tap extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('tap', Tap);`;
+registerProcessor('tap', Tap);
+class Tap2 extends AudioWorkletProcessor {   // v7.30: two channels
+  constructor() { super(); this.a = new Float32Array(4096); this.b = new Float32Array(4096); this.k = 0; }
+  process(inputs) {
+    const c = inputs[0], c0 = c && c[0], c1 = c && c[1];
+    if (c0) for (let i = 0; i < c0.length; i++) {
+      this.a[this.k] = c0[i]; this.b[this.k] = c1 ? c1[i] : 0;
+      if (++this.k === 4096) { this.port.postMessage([this.a, this.b], [this.a.buffer, this.b.buffer]); this.a = new Float32Array(4096); this.b = new Float32Array(4096); this.k = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor('tap2', Tap2);`;
 let tapModule;
-async function tapNode(a) {
+async function tapNode(a, stereo = false) {
   try {
     if (!a.audioWorklet || typeof AudioWorkletNode === 'undefined') return null;
     // Listen again can run while the shared context is still registering its processor.
@@ -5840,9 +6100,148 @@ async function tapNode(a) {
         .finally(() => URL.revokeObjectURL(url));
     }
     await tapModule;
+    if (stereo) return new AudioWorkletNode(a, 'tap2', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'discrete' });   // v7.30
     return new AudioWorkletNode(a, 'tap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit' });
   } catch (e) { return null; }
 }
+
+// v7.30: two microphones. With the box ticked, the page asks for two channels; beside its own receiver on microphone 1
+// (channel 1), a worker runs TwoMics (in the modem's code) on both channels: a receiver on each microphone, the sums that
+// find frames, and each frame read again from both, as audiocomm_v7.py reads a two-channel recording. The table shows
+// what each gave, frame by frame. A two-channel WAV is read the same way.
+let two = null, twoSel = null, twoQuiet = 0;
+const twoSay = t => { $('twoStat').textContent = t; twoQuiet = performance.now() + 8000; };   // a message the live status leaves up for 8 s
+function twoWorkerMain() {   // in the worker: TwoMics on the samples it is sent; the rows back to the page
+  let tm = null, timer = 0, pushes = 0;
+  const sent = new WeakSet();   // the results already posted (each is posted once)
+  const finish = res => {   // the page's checks: a file's CRC-32, the demo image, the turbo codeword
+    if (res.sound) return;
+    if (res.hdr.type === 'jpeg') Object.assign(res, jpegUnpack(res.bits, res.hdr.len));
+    checkDemo(res);
+    if (!res.hdr.sc && TURBO_R[res.hdr.code]) res.codeword = turboCheck(res.hdr.code, res.hdr.n0, Float64Array.from(res.llr), res.key, res.bits);
+  };
+  const status = () => { const ms = tm.ms, p = ms.gcc.peaks[0]; return { n: ms.n, fs: ms.fs, same: ms.same, silent: ms.silent, g: ms.g, d: p ? p.d : null, p: p ? p.p : null }; };
+  const flush = () => {
+    timer = 0;
+    const rows = tm.rows.map(r => ({ id: r.id, t: r.t, hdr: r.hdr, time: r.time, seg: !!r.seg,
+      cells: r.cells.map(c => !c || !c.res ? c : sent.has(c.res) ? { same: true, from: c.from } : (sent.add(c.res), c)) }));
+    postMessage({ type: 'rows', rows, status: status() });
+  };
+  onmessage = e => {
+    const d = e.data;
+    if (d.kind === 'start') tm = new TwoMics(d.fs, d.cfg, { own1: true, finish, change: () => { if (!timer) timer = setTimeout(flush, 100); } });
+    else if (d.kind === 'push') { tm.push(d.b1, d.b2); if (++pushes % 6 === 0) postMessage({ type: 'status', status: status() }); }
+    else if (d.kind === 'end') { tm.finish(); postMessage({ type: 'ended', status: status() }); }
+    else if (d.kind === 'seg') { const r = tm.rows.find(q => q.id === d.id); postMessage({ type: 'seg', id: d.id, seg: r ? r.seg : null }); }
+  };
+}
+function makeTwo(fs, capture, name = '') {   // a new table and its worker; capture: the listening session, or null for a file
+  if (two) two.w.terminate();
+  const me = { capture, name, fs, rows: [], status: null, total: 0 };
+  try { me.w = new Worker(URL.createObjectURL(new Blob([$('modem-core').textContent, '\n', checkDemo.toString(), '\n(', twoWorkerMain.toString(), ')();\n'], { type: 'text/javascript' }))); }
+  catch (e) { two = null; $('twoStat').textContent = 'This browser cannot run the two-microphone receiver (it needs a worker).'; return null; }
+  me.w.onmessage = e => twoMsg(me, e.data);
+  me.w.onerror = e => { if (two === me) $('twoStat').textContent = `The two-microphone receiver stopped: ${e.message || 'an error'}.`; };
+  me.w.postMessage({ kind: 'start', fs, cfg: { ...cfg } });
+  two = me; twoSel = null; $('twoRecBtn').classList.add('hidden'); twoShow();
+  return me;
+}
+function twoMsg(me, d) {
+  if (me !== two) return;
+  if (d.status) me.status = d.status;
+  if (d.type === 'rows') {   // a result posted before comes back as { same }
+    const old = new Map(me.rows.map(r => [r.id, r]));
+    me.rows = d.rows.map(r => { const o = old.get(r.id); r.cells = r.cells.map((c, k) => c && c.same ? { res: o && o.cells[k] && o.cells[k].res, from: c.from } : c); return r; });
+    twoShow();
+  }
+  if (d.type === 'seg' && d.seg) download(wavBlob2(d.seg.y1, d.seg.y2, Math.round(me.fs)), `received_two_mics_${(d.seg.a / me.fs).toFixed(1)}s_${Math.round(me.fs)}Hz.wav`);
+  if (me.capture !== null) { if (d.type !== 'seg') twoStatus(); }
+  else if (d.type === 'ended') $('twoStat').textContent = `Read ${me.name}: ${(me.total / me.fs).toFixed(1)} s at ${me.fs} Hz, ${me.ch > 2 ? `channels 1 and 2 of ${me.ch}` : 'two channels'}.`;
+  else if (d.status && !me.ended) $('twoStat').textContent = `Reading ${me.name}: ${Math.min(100, Math.round(100 * d.status.n / me.total))} %`;
+  if (d.type === 'ended') me.ended = true;
+}
+const twoEsc = t => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const twoGot = (r, k) => k < 2 ? r.cells[k] : micBoth(r);
+function twoCell(r, k) {
+  const c = twoGot(r, k);
+  if (!c) return `<td class="muted">${k < 2 ? 'not found' : 'receiving…'}</td>`;
+  if (c.state) return `<td class="muted">${c.state}</td>`;
+  if (c.lost || !c.res) return `<td class="r-bad" title="${twoEsc(c.lost || '')}">✗ ${k < 2 ? 'lost' : 'not decoded'}</td>`;
+  const [cls, words] = outcome(c.res), snr = frameSnr(c.res), b = c.res.both, sel = twoSel && twoSel[0] === r.id && twoSel[1] === k;
+  const from = k < 2 ? '' : `<small>${c.from}${b ? `, microphone 2 moved by ${b.tau >= 0 ? '+' : '−'}${Math.abs(1000 * b.tau).toFixed(2)} ms` : ''}</small>`;
+  return `<td class="r r-${cls}${sel ? ' sel' : ''}" data-r="${r.id}" data-k="${k}">${words}${snr === null ? '' : `<small>SNR ${Math.round(snr) + 0} dB</small>`}${from}</td>`;
+}
+function twoShow() {
+  $('twoBox').classList.toggle('hidden', !$('twoOn').checked);
+  const rows = two ? two.rows : [];
+  $('twoTab').classList.toggle('hidden', !rows.length);
+  $('twoBody').innerHTML = rows.map(r => `<tr><td>${two.capture === null ? `${r.t.toFixed(1)} s` : r.time.toTimeString().slice(0, 8)}<small>${frameWhat(r.hdr)}</small></td>${[0, 1, 2].map(k => twoCell(r, k)).join('')}</tr>`).join('');
+  const ok = k => rows.filter(r => { const c = twoGot(r, k); return c && c.res && outcome(c.res)[0] === 'ok'; }).length;
+  $('twoTally').textContent = rows.length ? `Decoded, and checked by the code: microphone 1 alone ${ok(0)}, microphone 2 alone ${ok(1)}, both ${ok(2)}, of ${rows.length} frame${rows.length > 1 ? 's' : ''}${two.name ? ` in ${two.name}` : ''}.` : '';
+}
+function twoStatus() {   // the delay and the level of microphone 2, as the live sums measure them
+  const st = two && two.status;
+  if (!st || st.n < st.fs || performance.now() < twoQuiet) return;
+  const L = st.g ? -20 * Math.log10(st.g) : 0;
+  $('twoStat').textContent = st.same ? 'The two channels carry the same samples: this input gives one microphone.'
+    : st.silent === 2 ? 'Channel 2 is silent from 2.3 to 20.5 kHz: this input gives one microphone.'
+    : st.silent === 1 ? 'Channel 1 is silent from 2.3 to 20.5 kHz.'
+    : st.d !== null ? `Over the last seconds, microphone 2 ${st.d >= 0 ? 'lags' : 'leads'} microphone 1 by ${Math.abs(1000 * st.d / st.fs).toFixed(2)} ms (agreement ${st.p.toFixed(2)}: 1 when every frequency agrees, about 0.05 for noise alone) and is ${Math.abs(L).toFixed(1)} dB ${L >= 0 ? 'louder' : 'quieter'}.` : '';
+}
+$('twoOn').onchange = () => {
+  twoShow();
+  if (mic && !$('listenBtn').disabled) { stopMic(mic); $('listenBtn').onclick(); }   // listen again, on one channel or two
+};
+if (params.get('mics') === '2') $('twoOn').checked = true;
+twoShow();
+$('twoBody').onclick = e => {
+  const td = e.target.closest('td.r'), r = td && two && two.rows.find(q => q.id === +td.dataset.r), k = td ? +td.dataset.k : -1, c = r && twoGot(r, k);
+  if (!c || !c.res) return;
+  display({ id: -1, capture: -1, time: r.time, hdr: c.res.hdr, res: c.res }); donePill(c.res);
+  twoSel = [r.id, k]; $('twoRecBtn').classList.toggle('hidden', !r.seg); twoShow();
+};
+function wavBlob2(a, b, fs) {   // two channels, 32-bit float
+  const n = a.length, buf = new ArrayBuffer(44 + 8 * n), v = new DataView(buf), w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + 8 * n, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 3, true); v.setUint16(22, 2, true);
+  v.setUint32(24, fs, true); v.setUint32(28, 8 * fs, true); v.setUint16(32, 8, true); v.setUint16(34, 32, true); w(36, 'data'); v.setUint32(40, 8 * n, true);
+  for (let i = 0; i < n; i++) { v.setFloat32(44 + 8 * i, a[i], true); v.setFloat32(48 + 8 * i, b[i], true); }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+$('twoRecBtn').onclick = () => { if (two && twoSel) two.w.postMessage({ kind: 'seg', id: twoSel[0] }); };
+function readWav2(buf) {   // the first two channels of a WAV: PCM 16, 24 or 32 bits, or float 32
+  const v = new DataView(buf), id = o => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  if (buf.byteLength < 12 || id(0) !== 'RIFF' || id(8) !== 'WAVE') throw new Error('not a WAV file');
+  let p = 12, fmt = null, data = null;
+  while (p + 8 <= buf.byteLength) {
+    const t = id(p), n = v.getUint32(p + 4, true);
+    if (t === 'fmt ') { let tag = v.getUint16(p + 8, true); if (tag === 0xfffe && n >= 26) tag = v.getUint16(p + 32, true); fmt = { tag, ch: v.getUint16(p + 10, true), fs: v.getUint32(p + 12, true), bits: v.getUint16(p + 22, true) }; }
+    else if (t === 'data') { data = { o: p + 8, n: Math.min(n, buf.byteLength - p - 8) }; break; }
+    p += 8 + n + (n & 1);
+  }
+  if (!fmt || !data) throw new Error('no audio found in it');
+  const { tag, ch, fs, bits } = fmt, B = bits / 8;
+  if (!((tag === 1 && [16, 24, 32].includes(bits)) || (tag === 3 && bits === 32))) throw new Error('it is not PCM 16, 24 or 32 bits, or float 32');
+  if (ch < 2) throw new Error('it has one channel: two are needed');
+  const m = Math.floor(data.n / (B * ch)), y = [new Float32Array(m), new Float32Array(m)];
+  for (let c = 0; c < 2; c++) for (let i = 0; i < m; i++) {
+    const o = data.o + (i * ch + c) * B;
+    y[c][i] = tag === 3 ? v.getFloat32(o, true) : bits === 16 ? v.getInt16(o, true) / 32768 : bits === 32 ? v.getInt32(o, true) / 2147483648 : (v.getUint8(o) | v.getUint8(o + 1) << 8 | v.getInt8(o + 2) << 16) / 8388608;
+  }
+  return { y1: y[0], y2: y[1], fs, ch };
+}
+$('twoFileBtn').onclick = () => $('twoFile').click();
+$('twoFile').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  let w;
+  try { w = readWav2(await file.arrayBuffer()); } catch (err) { twoSay(`${file.name}: ${err.message}.`); return; }
+  if (mic) stopMic(mic);
+  const me = makeTwo(w.fs, null, file.name);
+  if (!me) return;
+  Object.assign(me, { total: w.y1.length, ch: w.ch, ended: false }); $('twoStat').textContent = `Reading ${file.name}…`;
+  for (let i = 0; i < w.y1.length; i += 4096) { const b1 = w.y1.slice(i, i + 4096), b2 = w.y2.slice(i, i + 4096); me.w.postMessage({ kind: 'push', b1, b2 }, [b1.buffer, b2.buffer]); }
+  me.w.postMessage({ kind: 'end' });   // then silence, for the sums to come out and the frames to end
+};
 
 const MIC_INTERRUPTED = 'The microphone became unavailable. Press Listen again to reconnect.';
 let captureId = 0;
@@ -5859,6 +6258,7 @@ function stopMic(session, status = 'Idle', reason = '') {
   else if (session.proc) session.proc.onaudioprocess = null;
   for (const node of [session.src, session.analyser, session.proc, session.gain]) node?.disconnect();
   if (session.listening) Tele.listening(false);
+  if (two && two.capture === session.id) two.w.postMessage({ kind: 'end' });   // v7.30
   if (live) { live.lost = 'Capture stopped before the frame was complete'; live = null; showLog(); }
   rx = null;
   $('micLevel').textContent = '';
@@ -5901,9 +6301,12 @@ $('listenBtn').onclick = async () => {
   pill('Opening microphone');
   try {
     const a = ctx();
-    session.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    const want2 = $('twoOn').checked;   // v7.30: two microphones
+    session.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: want2 ? 2 : 1 } });
     session.track = session.stream.getAudioTracks()[0];
     if (!session.track) throw new DOMException('No audio track', 'NotFoundError');
+    const nch = want2 && session.track.getSettings ? session.track.getSettings().channelCount : undefined;
+    session.two = want2 && nch !== 1;
     const interrupted = () => stopMic(session, 'Microphone interrupted', MIC_INTERRUPTED);
     session.track.onended = interrupted;
     session.track.onmute = () => {
@@ -5920,12 +6323,15 @@ $('listenBtn').onclick = async () => {
     Object.assign(session.analyser, { fftSize: 2048, smoothingTimeConstant: 0, minDecibels: -100, maxDecibels: -25 });
     session.gain = a.createGain(); session.gain.gain.value = 0;
     session.src.connect(session.analyser); session.gain.connect(a.destination);
-    const tap = await tapNode(a);
+    const tap = await tapNode(a, session.two);
     if (session !== mic) { tap?.disconnect(); return; }
-    session.proc = tap || a.createScriptProcessor(4096, 1, 1);
+    session.proc = tap || a.createScriptProcessor(4096, session.two ? 2 : 1, 1);
     makeRx(); clearOut(); shown = live = null; showLog();
+    if (session.two && makeTwo(a.sampleRate, session.id)) $('twoStat').textContent = 'Listening on two channels.';   // v7.30
+    else if (want2 && !session.two) $('twoStat').textContent = 'This input gives one channel: choose an input with two (an audio interface, or two USB microphones joined as an Aggregate Device), then listen again.';
     session.lastBlock = session.lastSound = performance.now();
-    const input = samples => {
+    const input = data => {   // v7.30: with two microphones, [channel 1, channel 2]
+      const samples = session.two ? data[0] : data;
       if (session !== mic || session.track.muted) return;
       session.lastBlock = performance.now();
       if (samples.some(v => v !== 0)) {
@@ -5936,9 +6342,10 @@ $('listenBtn').onclick = async () => {
         }
       }
       rxIn(samples);
+      if (session.two && two && two.capture === session.id) two.w.postMessage({ kind: 'push', b1: data[0], b2: data[1] });   // v7.30: copies, to the worker
     };
     if (tap) tap.port.onmessage = e => input(e.data);
-    else session.proc.onaudioprocess = e => input(e.inputBuffer.getChannelData(0));
+    else session.proc.onaudioprocess = e => input(session.two ? [e.inputBuffer.getChannelData(0), e.inputBuffer.getChannelData(1)] : e.inputBuffer.getChannelData(0));
     session.src.connect(session.proc); session.proc.connect(session.gain);
     $('listenBtn').disabled = false;
     $('listenBtn').textContent = '■ Stop listening';
