@@ -4905,6 +4905,17 @@ class TwoMics {
   }
   async readBoth(r, { y1, y2, a }) {
     const { peaks, g, silent } = micDelays(y1, y2, this.fs), tRel = r.t - a / this.fs, tries = peaks.length ? peaks : [{ d: 0, p: 0 }];
+    const same = !silent && y1.every((v, i) => v === y2[i]);
+    if (silent || same) {   // one microphone (a channel 60 dB under the other in the band, or a copy of it): nothing to
+                            // add, so, as the script, the other is read alone
+      const k = silent === 1 ? 2 : 1, why = same ? 'the two channels are the same' : `channel ${silent} is silent`;
+      r.cells[2] = { state: 'reading…' }; this.cb.change();
+      const res = await this.readOnce(k === 1 ? y1 : y2, tRel);
+      if (res) { await Promise.resolve(this.cb.finish(res)).catch(() => {}); res.both = { alone: k, why }; }
+      r.cells[2] = res ? { res, from: `microphone ${k} alone: ${why}` } : { lost: `not found on microphone ${k} (${why})` };
+      this.cb.change();
+      return;
+    }
     let best = null;
     for (let i = 0; i < tries.length && i < MIC_TRIES; i++) {
       r.cells[2] = { state: `reading both${i ? `, try ${i + 1}` : ''}…` }; this.cb.change();
@@ -5922,7 +5933,8 @@ function showStats(res) {
   }
   if (res.both) {   // v7.30: from both microphones
     const b = res.both, L = b.g ? -20 * Math.log10(b.g) : 0, ms = t => `${t >= 0 ? '+' : '−'}${Math.abs(1000 * t).toFixed(3)} ms`;
-    st.push([ms(b.tau), 'microphone 2 moved', `microphone 2, ${Math.abs(L).toFixed(1)} dB ${L >= 0 ? 'louder' : 'quieter'} than microphone 1, scaled to its level, moved by this delay and added to it; the delay is ${b.tryNo === 1 ? 'the highest peak' : `peak ${b.tryNo}`} of their GCC-PHAT over the frame (${b.peaks.map(p => `${ms(p.tau)}: ${p.peak.toFixed(2)}`).join(', ')}; 1 when every frequency agrees)`]);
+    if (b.alone) st.push([`microphone ${b.alone}`, 'read alone', `${b.why}${/silent/.test(b.why) ? ' from 2.3 to 20.5 kHz' : ''}: the input gives one microphone, so Both is microphone ${b.alone} read alone, as audiocomm_v7.py does`]);
+    else st.push([ms(b.tau), 'microphone 2 moved',`microphone 2, ${Math.abs(L).toFixed(1)} dB ${L >= 0 ? 'louder' : 'quieter'} than microphone 1, scaled to its level, moved by this delay and added to it; the delay is ${b.tryNo === 1 ? 'the highest peak' : `peak ${b.tryNo}`} of their GCC-PHAT over the frame (${b.peaks.map(p => `${ms(p.tau)}: ${p.peak.toFixed(2)}`).join(', ')}; 1 when every frequency agrees)`]);
   }
   tiles(st);
   if (res.truth && res.truth.jpeg) showJpeg('ref', res.truth.jpeg);   // v7.1
@@ -6156,7 +6168,7 @@ function twoMsg(me, d) {
   }
   if (d.type === 'seg' && d.seg) download(wavBlob2(d.seg.y1, d.seg.y2, Math.round(me.fs)), `received_two_mics_${(d.seg.a / me.fs).toFixed(1)}s_${Math.round(me.fs)}Hz.wav`);
   if (me.capture !== null) { if (d.type !== 'seg') twoStatus(); }
-  else if (d.type === 'ended') $('twoStat').textContent = `Read ${me.name}: ${(me.total / me.fs).toFixed(1)} s at ${me.fs} Hz, ${me.ch > 2 ? `channels 1 and 2 of ${me.ch}` : 'two channels'}.`;
+  else if (d.type === 'ended') { const st = d.status; $('twoStat').textContent = `Read ${me.name}: ${(me.total / me.fs).toFixed(1)} s at ${me.fs} Hz, ${me.ch > 2 ? `channels 1 and 2 of ${me.ch}` : 'two channels'}${st && st.same ? ', the same samples: one microphone, so Both is microphone 1 alone' : st && st.silent ? `, channel ${st.silent} silent from 2.3 to 20.5 kHz: one microphone, so Both is microphone ${3 - st.silent} alone` : ''}.`; }
   else if (d.status && !me.ended) $('twoStat').textContent = `Reading ${me.name}: ${Math.min(100, Math.round(100 * d.status.n / me.total))} %`;
   if (d.type === 'ended') me.ended = true;
 }
@@ -6168,7 +6180,7 @@ function twoCell(r, k) {
   if (c.state) return `<td class="muted">${c.state}</td>`;
   if (c.lost || !c.res) return `<td class="r-bad" title="${twoEsc(c.lost || '')}">✗ ${k < 2 ? 'lost' : 'not decoded'}</td>`;
   const [cls, words] = outcome(c.res), snr = frameSnr(c.res), b = c.res.both, sel = twoSel && twoSel[0] === r.id && twoSel[1] === k;
-  const from = k < 2 ? '' : `<small>${c.from}${b ? `, microphone 2 moved by ${b.tau >= 0 ? '+' : '−'}${Math.abs(1000 * b.tau).toFixed(2)} ms` : ''}</small>`;
+  const from = k < 2 ? '' : `<small>${c.from}${b && !b.alone ? `, microphone 2 moved by ${b.tau >= 0 ? '+' : '−'}${Math.abs(1000 * b.tau).toFixed(2)} ms` : ''}</small>`;
   return `<td class="r r-${cls}${sel ? ' sel' : ''}" data-r="${r.id}" data-k="${k}">${words}${snr === null ? '' : `<small>SNR ${Math.round(snr) + 0} dB</small>`}${from}</td>`;
 }
 function twoShow() {
@@ -6182,10 +6194,10 @@ function twoShow() {
 function twoStatus() {   // the delay and the level of microphone 2, as the live sums measure them
   const st = two && two.status;
   if (!st || st.n < st.fs || performance.now() < twoQuiet) return;
-  const L = st.g ? -20 * Math.log10(st.g) : 0;
-  $('twoStat').textContent = st.same ? 'The two channels carry the same samples: this input gives one microphone.'
-    : st.silent === 2 ? 'Channel 2 is silent from 2.3 to 20.5 kHz: this input gives one microphone.'
-    : st.silent === 1 ? 'Channel 1 is silent from 2.3 to 20.5 kHz.'
+  const L = st.g ? -20 * Math.log10(st.g) : 0, inp = two.input ? `“${two.input}”` : 'this input';
+  $('twoStat').textContent = st.same ? `The two channels carry the same samples: ${inp} gives one microphone, so Both is microphone 1 alone.`
+    : st.silent === 2 ? `Channel 2 is silent from 2.3 to 20.5 kHz: ${inp} gives one microphone, so Both is microphone 1 alone.`
+    : st.silent === 1 ? 'Channel 1 is silent from 2.3 to 20.5 kHz, so Both is microphone 2 alone.'
     : st.d !== null ? `Over the last seconds, microphone 2 ${st.d >= 0 ? 'lags' : 'leads'} microphone 1 by ${Math.abs(1000 * st.d / st.fs).toFixed(2)} ms (agreement ${st.p.toFixed(2)}: 1 when every frequency agrees, about 0.05 for noise alone) and is ${Math.abs(L).toFixed(1)} dB ${L >= 0 ? 'louder' : 'quieter'}.` : '';
 }
 $('twoOn').onchange = () => {
@@ -6327,8 +6339,9 @@ $('listenBtn').onclick = async () => {
     if (session !== mic) { tap?.disconnect(); return; }
     session.proc = tap || a.createScriptProcessor(4096, session.two ? 2 : 1, 1);
     makeRx(); clearOut(); shown = live = null; showLog();
-    if (session.two && makeTwo(a.sampleRate, session.id)) $('twoStat').textContent = 'Listening on two channels.';   // v7.30
-    else if (want2 && !session.two) $('twoStat').textContent = 'This input gives one channel: choose an input with two (an audio interface, or two USB microphones joined as an Aggregate Device), then listen again.';
+    const twoIn = session.track.label || '';   // v7.30: the input's name, as the browser gives it
+    if (session.two && makeTwo(a.sampleRate, session.id)) { two.input = twoIn; $('twoStat').textContent = `Listening on two channels${twoIn ? ` of “${twoIn}”` : ''}.`; }
+    else if (want2 && !session.two) $('twoStat').textContent = `${twoIn ? `“${twoIn}”` : 'This input'} gives one channel: choose an input with two (an audio interface, or two USB microphones joined as an Aggregate Device), then listen again.`;
     session.lastBlock = session.lastSound = performance.now();
     const input = data => {   // v7.30: with two microphones, [channel 1, channel 2]
       const samples = session.two ? data[0] : data;
